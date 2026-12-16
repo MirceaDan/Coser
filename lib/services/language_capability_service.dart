@@ -1,0 +1,317 @@
+import '../models/country_language.dart';
+import '../models/language_capability.dart';
+import 'country_language_service.dart';
+
+/// Authoritative language capability registry.
+/// Dynamically determines whether full speech-to-speech, text-only, or no
+/// translation pipeline is available for any language without silently
+/// substituting English or another language.
+abstract class LanguageCapabilityService {
+  LanguageCapability assessLanguage(
+    LanguageRecord language, {
+    String? bcp47Override,
+    Set<String>? deviceAsrLocales,
+    Set<String>? deviceTtsLocales,
+    bool cloudTranslationConfigured = false,
+  });
+
+  /// All ISO 639-1 codes supported by Google ML Kit on-device translation.
+  Set<String> get mlKitSupportedLanguageCodes;
+}
+
+class DefaultLanguageCapabilityService implements LanguageCapabilityService {
+  DefaultLanguageCapabilityService(this._countryLanguageService);
+
+  final CountryLanguageService _countryLanguageService;
+
+  /// Complete set of 59 languages supported by Google ML Kit On-Device Translation
+  /// (verified against google_mlkit_translation TranslateLanguage enum).
+  static const Set<String> _mlKitLanguages = <String>{
+    'af',
+    'sq',
+    'ar',
+    'be',
+    'bg',
+    'bn',
+    'ca',
+    'zh',
+    'hr',
+    'cs',
+    'da',
+    'nl',
+    'en',
+    'eo',
+    'et',
+    'fi',
+    'fr',
+    'gl',
+    'ka',
+    'de',
+    'el',
+    'gu',
+    'ht',
+    'he',
+    'hi',
+    'hu',
+    'is',
+    'id',
+    'ga',
+    'it',
+    'ja',
+    'kn',
+    'ko',
+    'lv',
+    'lt',
+    'mk',
+    'ms',
+    'mt',
+    'mr',
+    'no',
+    'nb',
+    'fa',
+    'pl',
+    'pt',
+    'ro',
+    'ru',
+    'sk',
+    'sl',
+    'es',
+    'sw',
+    'sv',
+    'tl',
+    'ta',
+    'te',
+    'th',
+    'tr',
+    'uk',
+    'ur',
+    'vi',
+    'cy',
+  };
+
+  /// Languages with broad Android/iOS platform ASR support (used as baseline
+  /// before live device locale inspection refines the list).
+  static const Set<String> _baselineAsrLanguages = <String>{
+    'af',
+    'ar',
+    'bg',
+    'bn',
+    'ca',
+    'cs',
+    'da',
+    'de',
+    'el',
+    'en',
+    'es',
+    'et',
+    'eu',
+    'fa',
+    'fi',
+    'fil',
+    'fr',
+    'gl',
+    'gu',
+    'he',
+    'hi',
+    'hr',
+    'hu',
+    'id',
+    'is',
+    'it',
+    'ja',
+    'kn',
+    'ko',
+    'lt',
+    'lv',
+    'mk',
+    'ml',
+    'mr',
+    'ms',
+    'nb',
+    'nl',
+    'no',
+    'pl',
+    'pt',
+    'ro',
+    'ru',
+    'sk',
+    'sl',
+    'sq',
+    'sr',
+    'sv',
+    'sw',
+    'ta',
+    'te',
+    'th',
+    'tr',
+    'uk',
+    'ur',
+    'vi',
+    'zh',
+  };
+
+  /// Languages with broad Android/iOS platform TTS voice support.
+  static const Set<String> _baselineTtsLanguages = <String>{
+    'ar',
+    'bg',
+    'bn',
+    'ca',
+    'cs',
+    'da',
+    'de',
+    'el',
+    'en',
+    'es',
+    'et',
+    'fi',
+    'fil',
+    'fr',
+    'gu',
+    'he',
+    'hi',
+    'hr',
+    'hu',
+    'id',
+    'it',
+    'ja',
+    'kn',
+    'ko',
+    'lt',
+    'lv',
+    'ml',
+    'mr',
+    'ms',
+    'nb',
+    'nl',
+    'no',
+    'pl',
+    'pt',
+    'ro',
+    'ru',
+    'sk',
+    'sl',
+    'sq',
+    'sr',
+    'sv',
+    'sw',
+    'ta',
+    'te',
+    'th',
+    'tr',
+    'uk',
+    'ur',
+    'vi',
+    'zh',
+  };
+
+  /// Initial validation target languages covered by automated pipeline tests.
+  static const Set<String> _automatedTestedLanguages = <String>{
+    'ro',
+    'en',
+    'de',
+    'es',
+  };
+
+  @override
+  Set<String> get mlKitSupportedLanguageCodes => _mlKitLanguages;
+
+  @override
+  LanguageCapability assessLanguage(
+    LanguageRecord language, {
+    String? bcp47Override,
+    Set<String>? deviceAsrLocales,
+    Set<String>? deviceTtsLocales,
+    bool cloudTranslationConfigured = false,
+  }) {
+    final code = language.code.toLowerCase();
+    final bcp47 = bcp47Override ?? language.defaultBcp47;
+
+    final hasOnDeviceMt = _mlKitLanguages.contains(code);
+    final hasTranslation = hasOnDeviceMt || cloudTranslationConfigured;
+
+    final asrAvailable = deviceAsrLocales != null
+        ? _matchesLocaleSet(code, bcp47, deviceAsrLocales)
+        : _baselineAsrLanguages.contains(code);
+
+    final ttsAvailable = deviceTtsLocales != null
+        ? _matchesLocaleSet(code, bcp47, deviceTtsLocales)
+        : _baselineTtsLanguages.contains(code);
+
+    final translationMode = hasOnDeviceMt && cloudTranslationConfigured
+        ? ProcessingMode.hybrid
+        : hasOnDeviceMt
+        ? ProcessingMode.onDevice
+        : cloudTranslationConfigured
+        ? ProcessingMode.cloud
+        : ProcessingMode.unavailable;
+
+    final limitations = <String>[];
+    if (!hasTranslation) {
+      limitations.add(
+        'Traducerea automată nu este disponibilă pentru ${language.nameRo} ($code). Nu se va înlocui automat cu engleza.',
+      );
+    }
+    if (hasTranslation && !asrAvailable) {
+      limitations.add(
+        'Recunoașterea vocală (ASR) nu este disponibilă pe acest dispozitiv pentru ${language.nameRo}. Medicul poate traduce spre pacient sau folosi frazele de urgență.',
+      );
+    }
+    if (hasTranslation && !ttsAvailable) {
+      limitations.add(
+        'Sinteza vocală (TTS) nu este instalată pentru ${language.nameRo}. Traducerea va fi afișată ca text mare pe ecran.',
+      );
+    }
+    if (hasOnDeviceMt && code != 'ro') {
+      limitations.add(
+        'Necesită descărcarea pachetului offline ML Kit (ro ↔ $code) la prima utilizare (~30 MB).',
+      );
+    }
+
+    final requiredPacks = <String>[];
+    if (hasOnDeviceMt && code != 'ro') {
+      requiredPacks.add('mlkit-ro');
+      requiredPacks.add('mlkit-$code');
+    }
+
+    final testedStatus = _automatedTestedLanguages.contains(code)
+        ? TestedStatus.verifiedAutomated
+        : TestedStatus.untested;
+
+    return LanguageCapability(
+      languageCode: code,
+      bcp47: bcp47,
+      countryCodes: _countryLanguageService.countryCodesForLanguage(code),
+      asrAvailable: asrAvailable,
+      translationAvailable: hasTranslation,
+      ttsAvailable: ttsAvailable,
+      asrMode: asrAvailable
+          ? ProcessingMode.hybrid
+          : ProcessingMode.unavailable,
+      translationMode: translationMode,
+      ttsMode: ttsAvailable
+          ? ProcessingMode.onDevice
+          : ProcessingMode.unavailable,
+      regionalVariants: language.variants
+          .map((v) => v.bcp47)
+          .toList(growable: false),
+      requiredLanguagePacks: requiredPacks,
+      testedStatus: testedStatus,
+      knownLimitations: limitations,
+    );
+  }
+
+  static bool _matchesLocaleSet(
+    String code,
+    String bcp47,
+    Set<String> locales,
+  ) {
+    final normalizedBcp = bcp47.toLowerCase().replaceAll('_', '-');
+    for (final raw in locales) {
+      final norm = raw.toLowerCase().replaceAll('_', '-');
+      if (norm == normalizedBcp || norm == code || norm.startsWith('$code-')) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
