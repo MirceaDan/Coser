@@ -52,147 +52,14 @@ class _CountryLanguageScreenState extends State<CountryLanguageScreen> {
     widget.controller.selectCountry(country);
   }
 
-  Future<void> _confirmLanguageSelection(
-    LanguageRecord language, {
-    String? bcp47Override,
-    String? variantLabelRo,
-  }) async {
-    final confirmed = await _showPatientConfirmationDialog(
-      language: language,
-      bcp47: bcp47Override ?? language.defaultBcp47,
-      variantLabelRo: variantLabelRo,
-    );
-    if (!confirmed || !mounted) return;
-
+  Future<void> _selectLanguageDirectly(LanguageRecord language) async {
     await widget.controller.selectPatientLanguage(
       language: language,
-      bcp47Override: bcp47Override,
-      variantLabelRo: variantLabelRo,
       associatedCountry: _previewCountry,
       confirmedByPhysician: true,
     );
+    if (!mounted) return;
     widget.onLanguageConfirmed();
-  }
-
-  Future<bool> _showPatientConfirmationDialog({
-    required LanguageRecord language,
-    required String bcp47,
-    String? variantLabelRo,
-  }) async {
-    final cap = widget.controller.capabilityService.assessLanguage(
-      language,
-      bcp47Override: bcp47,
-      cloudTranslationConfigured: widget.controller.cloudTranslationConfigured,
-    );
-    final patientStrings = PatientLocalization.forLanguageCode(language.code);
-
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          title: Row(
-            children: <Widget>[
-              const Icon(Icons.verified_user, color: CoserColors.teal),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Confirmați limba pacientului',
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: CoserColors.navy,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: CoserColors.tealSoft,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: CoserColors.teal.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        language.autonym,
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: CoserColors.navy,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        patientStrings.doYouSpeakThisLanguage,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          color: CoserColors.teal,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${variantLabelRo ?? language.nameRo} ($bcp47)',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: CoserColors.navyMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                _CapabilityBadge(capability: cap),
-                if (cap.knownLimitations.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 8),
-                  for (final lim in cap.knownLimitations)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        '• $lim',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: CoserColors.navyMuted,
-                        ),
-                      ),
-                    ),
-                ],
-                const SizedBox(height: 8),
-                const Text(
-                  'Arătați acest mesaj pacientului pentru a confirma că înțelege limba selectată. Nu presupuneți limba doar din țară.',
-                  style: TextStyle(fontSize: 12, color: CoserColors.navyMuted),
-                ),
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Anulează'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: CoserColors.emergencyRed,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Confirmă limba'),
-            ),
-          ],
-        );
-      },
-    );
-    return result == true;
   }
 
   @override
@@ -304,17 +171,12 @@ class _CountryLanguageScreenState extends State<CountryLanguageScreen> {
             ),
             const SizedBox(height: 12),
 
-            // Selected country -> mapped languages panel
+            // Selected country -> mapped official languages panel
             if (!_searchByLanguage && _previewCountry != null)
               _CountryLanguagesCard(
                 country: _previewCountry!,
                 controller: widget.controller,
-                onSelectLanguage: (lang, bcp47, label) =>
-                    _confirmLanguageSelection(
-                      lang,
-                      bcp47Override: bcp47,
-                      variantLabelRo: label,
-                    ),
+                onSelectLanguage: _selectLanguageDirectly,
                 onManualOverride: () =>
                     setState(() => _searchByLanguage = true),
               ),
@@ -335,11 +197,7 @@ class _CountryLanguageScreenState extends State<CountryLanguageScreen> {
                 _LanguageTile(
                   language: lang,
                   controller: widget.controller,
-                  onTap: (bcp47, label) => _confirmLanguageSelection(
-                    lang,
-                    bcp47Override: bcp47,
-                    variantLabelRo: label,
-                  ),
+                  onTap: () => _selectLanguageDirectly(lang),
                 ),
             ] else ...<Widget>[
               Text(
@@ -392,12 +250,13 @@ class _CountryLanguagesCard extends StatelessWidget {
 
   final CountryRecord country;
   final SessionController controller;
-  final void Function(LanguageRecord, String?, String?) onSelectLanguage;
+  final void Function(LanguageRecord language) onSelectLanguage;
   final VoidCallback onManualOverride;
 
   @override
   Widget build(BuildContext context) {
     final clService = controller.countryLanguageService;
+    final officialLanguages = country.primaryOfficialLanguages;
     return Card(
       color: CoserColors.surfaceWhite,
       shape: RoundedRectangleBorder(
@@ -441,26 +300,28 @@ class _CountryLanguagesCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            const Text(
-              'Limbi asociate (CLDR) — confirmați limba vorbită de pacient:',
-              style: TextStyle(
+            Text(
+              officialLanguages.length == 1
+                  ? 'Limbă oficială — apăsați pentru a începe:'
+                  : 'Limbi oficiale — selectați limba pacientului:',
+              style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
                 color: CoserColors.navy,
               ),
             ),
             const SizedBox(height: 8),
-            for (final assoc in country.languages)
+            for (final assoc in officialLanguages)
               Builder(
                 builder: (context) {
                   final lang = clService.findLanguageByCode(assoc.languageCode);
                   if (lang == null) return const SizedBox.shrink();
                   return _LanguageTile(
                     language: lang,
+                    country: country,
                     statusLabel: assoc.status.labelRo,
                     controller: controller,
-                    onTap: (bcp47, label) =>
-                        onSelectLanguage(lang, bcp47, label),
+                    onTap: () => onSelectLanguage(lang),
                   );
                 },
               ),
@@ -469,7 +330,7 @@ class _CountryLanguagesCard extends StatelessWidget {
               alignment: Alignment.centerRight,
               child: TextButton.icon(
                 icon: const Icon(Icons.translate, size: 18),
-                label: const Text('Altă limbă (selectare manuală)'),
+                label: const Text('Altă limbă (căutare manuală)'),
                 onPressed: onManualOverride,
               ),
             ),
@@ -485,32 +346,43 @@ class _LanguageTile extends StatelessWidget {
     required this.language,
     required this.controller,
     required this.onTap,
+    this.country,
     this.statusLabel,
   });
 
   final LanguageRecord language;
+  final CountryRecord? country;
   final SessionController controller;
-  final void Function(String? bcp47, String? variantLabelRo) onTap;
+  final VoidCallback onTap;
   final String? statusLabel;
 
   @override
   Widget build(BuildContext context) {
+    final autoLocale = controller.capabilityService.resolveBestLocale(
+      language,
+      country: country,
+    );
     final cap = controller.capabilityService.assessLanguage(
       language,
+      bcp47Override: autoLocale,
       cloudTranslationConfigured: controller.cloudTranslationConfigured,
     );
+    final patientPrompt = PatientLocalization.forLanguageCode(
+      language.code,
+    ).doYouSpeakThisLanguage;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => onTap(language.defaultBcp47, null),
-              child: Row(
+      child: InkWell(
+        key: Key('lang_tile_${language.code}'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
                 children: <Widget>[
                   Expanded(
                     child: Column(
@@ -526,9 +398,18 @@ class _LanguageTile extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
+                          patientPrompt,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: CoserColors.teal,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
                           statusLabel != null
-                              ? '${language.nameEn} • $statusLabel • ${language.defaultBcp47}'
-                              : '${language.nameEn} • ${language.defaultBcp47}',
+                              ? '${language.nameEn} • $statusLabel'
+                              : language.nameEn,
                           style: const TextStyle(
                             fontSize: 12,
                             color: CoserColors.navyMuted,
@@ -544,28 +425,10 @@ class _LanguageTile extends StatelessWidget {
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 8),
-            _CapabilityBadge(capability: cap),
-            if (language.variants.length > 1) ...<Widget>[
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: language.variants
-                    .map(
-                      (v) => ActionChip(
-                        label: Text(
-                          '${v.labelRo} (${v.bcp47})',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        onPressed: () => onTap(v.bcp47, v.labelRo),
-                      ),
-                    )
-                    .toList(growable: false),
-              ),
+              _CapabilityBadge(capability: cap),
             ],
-          ],
+          ),
         ),
       ),
     );

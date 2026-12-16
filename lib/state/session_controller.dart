@@ -24,7 +24,7 @@ class SessionController extends ChangeNotifier {
     required this.ttsService,
     required this.audioSessionService,
     this.cloudTranslationConfigured = false,
-    this.listenTimeout = const Duration(seconds: 20),
+    this.listenTimeout = const Duration(seconds: 120),
     this.reviewBeforeTranslate = false,
   }) {
     _interruptionSub = audioSessionService.interruptions.listen(
@@ -71,6 +71,9 @@ class SessionController extends ChangeNotifier {
   int _operationEpoch = 0;
   bool _operationInFlight = false;
   int _turnCounter = 0;
+  DateTime? _recordingStartedAt;
+  Timer? _recordingTickTimer;
+  Duration _recordingElapsed = Duration.zero;
 
   /// Lightweight in-memory conversation history; never persisted to disk.
   final List<ConversationTurn> _history = <ConversationTurn>[];
@@ -90,6 +93,7 @@ class SessionController extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get permissionPermanentlyDenied => _permissionPermanentlyDenied;
   bool get isBusy => _operationInFlight;
+  Duration get recordingElapsed => _recordingElapsed;
   List<ConversationTurn> get history =>
       List<ConversationTurn>.unmodifiable(_history);
 
@@ -156,7 +160,14 @@ class SessionController extends ChangeNotifier {
       _selectedCountry = associatedCountry;
     }
 
-    final resolvedBcp47 = bcp47Override ?? language.defaultBcp47;
+    final resolvedBcp47 =
+        bcp47Override ??
+        capabilityService.resolveBestLocale(
+          language,
+          country: associatedCountry ?? _selectedCountry,
+          deviceAsrLocales: _deviceAsrLocales,
+          deviceTtsLocales: _deviceTtsLocales,
+        );
     _selectedLanguage = SelectedLanguage(
       language: language,
       bcp47: resolvedBcp47,
@@ -235,6 +246,7 @@ class SessionController extends ChangeNotifier {
     _errorMessage = null;
     _permissionPermanentlyDenied = false;
     _stage = PipelineStage.listening;
+    _startRecordingTimer();
     notifyListeners();
 
     try {
@@ -253,6 +265,7 @@ class SessionController extends ChangeNotifier {
         },
       );
 
+      _stopRecordingTimer();
       if (_operationEpoch != epoch) return;
 
       if (reviewBeforeTranslate) {
@@ -270,6 +283,7 @@ class SessionController extends ChangeNotifier {
         epoch: epoch,
       );
     } on SpeechRecognitionException catch (e) {
+      _stopRecordingTimer();
       if (_operationEpoch != epoch) return;
       if (e.code == SpeechFailureCode.cancelled) {
         _stage = PipelineStage.cancelled;
@@ -281,10 +295,12 @@ class SessionController extends ChangeNotifier {
             e.code == SpeechFailureCode.permissionPermanentlyDenied;
       }
     } catch (_) {
+      _stopRecordingTimer();
       if (_operationEpoch != epoch) return;
       _stage = PipelineStage.failed;
       _errorMessage = 'Eroare neașteptată la recunoașterea vocală.';
     } finally {
+      _stopRecordingTimer();
       if (_operationEpoch == epoch &&
           _stage != PipelineStage.reviewingTranscript) {
         _operationInFlight = false;
@@ -294,9 +310,31 @@ class SessionController extends ChangeNotifier {
     }
   }
 
+  void _startRecordingTimer() {
+    _recordingTickTimer?.cancel();
+    _recordingStartedAt = DateTime.now();
+    _recordingElapsed = Duration.zero;
+    _recordingTickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_recordingStartedAt == null || _stage != PipelineStage.listening) {
+        _stopRecordingTimer();
+        return;
+      }
+      _recordingElapsed = DateTime.now().difference(_recordingStartedAt!);
+      notifyListeners();
+    });
+  }
+
+  void _stopRecordingTimer() {
+    _recordingTickTimer?.cancel();
+    _recordingTickTimer = null;
+    _recordingStartedAt = null;
+    _recordingElapsed = Duration.zero;
+  }
+
   /// Stops active listening explicitly and processes the captured transcript.
   Future<void> stopListening() async {
     if (_stage != PipelineStage.listening) return;
+    _stopRecordingTimer();
     _stage = PipelineStage.processingSpeech;
     notifyListeners();
     await speechService.stopListening();
@@ -469,6 +507,7 @@ class SessionController extends ChangeNotifier {
 
   Future<void> cancelCurrentOperation({bool silent = false}) async {
     _operationEpoch++;
+    _stopRecordingTimer();
     _operationInFlight = false;
     _activeSpeaker = null;
     _partialTranscript = '';
@@ -523,6 +562,7 @@ class SessionController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _stopRecordingTimer();
     _interruptionSub?.cancel();
     audioSessionService.dispose();
     super.dispose();

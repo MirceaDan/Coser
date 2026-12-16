@@ -1,6 +1,7 @@
 import 'package:coser/models/language_capability.dart';
 import 'package:coser/services/country_language_service.dart';
 import 'package:coser/services/language_capability_service.dart';
+import 'package:coser/services/patient_localization.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -89,6 +90,82 @@ void main() {
         expect(enVariants, containsAll(<String>['en-US', 'en-GB']));
       },
     );
+
+    test(
+      'primaryOfficialLanguages shows only official languages without non-official spoken languages',
+      () {
+        final gb = clService.findCountryByIso2('GB')!;
+        expect(
+          gb.primaryOfficialLanguages.map((l) => l.languageCode).toList(),
+          <String>['en'],
+        );
+
+        final de = clService.findCountryByIso2('DE')!;
+        expect(
+          de.primaryOfficialLanguages.map((l) => l.languageCode).toList(),
+          <String>['de'],
+        );
+
+        final ch = clService.findCountryByIso2('CH')!;
+        expect(
+          ch.primaryOfficialLanguages.map((l) => l.languageCode).toSet(),
+          containsAll(<String>['de', 'fr', 'it', 'rm']),
+        );
+        expect(
+          ch.primaryOfficialLanguages.any((l) => l.languageCode == 'en'),
+          isFalse,
+        );
+
+        final ca = clService.findCountryByIso2('CA')!;
+        expect(
+          ca.primaryOfficialLanguages.map((l) => l.languageCode).toSet(),
+          <String>{'en', 'fr'},
+        );
+      },
+    );
+
+    test(
+      'resolveBestLocale picks best supported regional variant automatically',
+      () {
+        final en = clService.findLanguageByCode('en')!;
+        final gb = clService.findCountryByIso2('GB')!;
+
+        // Device supports en-GB -> picks en-GB for UK
+        expect(
+          capService.resolveBestLocale(
+            en,
+            country: gb,
+            deviceAsrLocales: const <String>{'en-US', 'en-GB'},
+            deviceTtsLocales: const <String>{'en-US', 'en-GB'},
+          ),
+          'en-GB',
+        );
+
+        // Device only supports en-US -> falls back to en-US automatically
+        expect(
+          capService.resolveBestLocale(
+            en,
+            country: gb,
+            deviceAsrLocales: const <String>{'en-US'},
+            deviceTtsLocales: const <String>{'en-US'},
+          ),
+          'en-US',
+        );
+      },
+    );
+
+    test('PatientLocalization provides localized button & status strings with clean fallback', () {
+      expect(PatientLocalization.forLanguageCode('en').tapToSpeak, 'Tap to speak');
+      expect(PatientLocalization.forLanguageCode('de').tapToSpeak, 'Zum Sprechen tippen');
+      expect(PatientLocalization.forLanguageCode('de-AT').tapToSpeak, 'Zum Sprechen tippen');
+      expect(PatientLocalization.forLanguageCode('es').tapToSpeak, 'Toca para hablar');
+      expect(PatientLocalization.forLanguageCode('es-MX').tapToSpeak, 'Toca para hablar');
+      expect(PatientLocalization.forLanguageCode('nb').tapToSpeak, 'Trykk for å snakke');
+      expect(
+        PatientLocalization.forLanguageCode('zz').tapToSpeak,
+        PatientLocalization.fallback.tapToSpeak,
+      );
+    });
   });
 
   group('Language Capability Registry', () {

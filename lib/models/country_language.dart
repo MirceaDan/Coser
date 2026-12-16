@@ -135,6 +135,37 @@ class CountryRecord {
   final bool hasPolygon;
   final List<CountryLanguageAssociation> languages;
 
+  /// Returns only the country's primary official languages (official & de facto
+  /// official), excluding regional spoken dialects (e.g. gsw when de is official)
+  /// and non-official foreign languages. Falls back to the primary spoken language
+  /// only for remote/uninhabited territories with no official language in CLDR.
+  List<CountryLanguageAssociation> get primaryOfficialLanguages {
+    final codes = languages.map((l) => l.languageCode).toSet();
+    final official = languages
+        .where((l) {
+          if (l.languageCode == 'und') return false;
+          // Exclude Swiss German dialect when Standard German is already official.
+          if (l.languageCode == 'gsw' && codes.contains('de')) return false;
+          if (l.status == LanguageOfficialStatus.official ||
+              l.status == LanguageOfficialStatus.deFactoOfficial) {
+            return true;
+          }
+          // Switzerland's 4th national official language (Romansh) is tagged
+          // official_regional in CLDR.
+          if (iso2 == 'CH' && l.languageCode == 'rm') return true;
+          return false;
+        })
+        .toList(growable: false);
+
+    if (official.isNotEmpty) return official;
+
+    final fallback = languages
+        .where((l) => l.languageCode != 'und')
+        .take(1)
+        .toList(growable: false);
+    return fallback;
+  }
+
   factory CountryRecord.fromJson(Map<String, dynamic> json) {
     final rawLangs = json['languages'] as List<dynamic>? ?? const <dynamic>[];
     return CountryRecord(

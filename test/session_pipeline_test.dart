@@ -147,6 +147,38 @@ void main() {
       expect(controller.selectedLanguage?.language.code, 'es');
       expect(controller.selectedLanguage?.bcp47, 'es-MX');
     });
+
+    test(
+      'explicit tap-to-start / tap-to-stop stays in recording state until Stop is tapped',
+      () async {
+        final en = clService.findLanguageByCode('en')!;
+        await controller.selectPatientLanguage(language: en);
+
+        final completer = Completer<RecognitionResult>();
+        mockSpeech.manualCompleter = completer;
+        mockSpeech.nextTranscript = 'Unde vă doare?';
+
+        final turnFuture = controller.startSpeaking(SpeakerRole.doctor);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        // Still actively recording (did NOT auto-stop)
+        expect(controller.stage, PipelineStage.listening);
+        expect(controller.activeSpeaker, SpeakerRole.doctor);
+        expect(controller.isBusy, isTrue);
+
+        // User explicitly taps Stop
+        await controller.stopListening();
+        await turnFuture;
+
+        expect(mockSpeech.stopCalls, 1);
+        expect(controller.stage, PipelineStage.ready);
+        expect(controller.isBusy, isFalse);
+        expect(
+          controller.latestDoctorTurn?.translatedText,
+          'Where does it hurt?',
+        );
+      },
+    );
   });
 
   group('Failure Handling, Safety, Interruptions, and Privacy', () {

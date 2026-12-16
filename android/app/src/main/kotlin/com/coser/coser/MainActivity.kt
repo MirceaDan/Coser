@@ -21,20 +21,21 @@ class MainActivity : FlutterActivity() {
     private var focusRequest: AudioFocusRequest? = null
     private var eventSink: EventChannel.EventSink? = null
 
+    private var isPlayingTts = false
+
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                val reason = if (audioManager?.mode == AudioManager.MODE_IN_CALL ||
-                    audioManager?.mode == AudioManager.MODE_RINGTONE
-                ) {
-                    "incomingCall"
-                } else {
-                    "audioFocusLost"
-                }
-                runOnUiThread { eventSink?.success(reason) }
-            }
+        val mode = audioManager?.mode
+        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) {
+            runOnUiThread { eventSink?.success("incomingCall") }
+            return@OnAudioFocusChangeListener
+        }
+        // Only treat permanent audio focus loss (or transient loss during TTS playback)
+        // as an external interruption. Do NOT interrupt SpeechRecognizer when it
+        // acquires recording focus for itself.
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+            (isPlayingTts && focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        ) {
+            runOnUiThread { eventSink?.success("audioFocusLost") }
         }
     }
 
@@ -78,7 +79,13 @@ class MainActivity : FlutterActivity() {
 
     private fun configureForRecording() {
         val am = audioManager ?: return
-        requestAudioFocus(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+        isPlayingTts = false
+        // Abandon any prior TTS playback audio focus so SpeechRecognizer can
+        // acquire recording focus cleanly without triggering focus-loss callbacks.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            focusRequest = null
+        }
         am.mode = AudioManager.MODE_NORMAL
         if (!isBluetoothOutputConnected(am)) {
             @Suppress("DEPRECATION")
@@ -88,6 +95,7 @@ class MainActivity : FlutterActivity() {
 
     private fun configureForLoudspeakerPlayback() {
         val am = audioManager ?: return
+        isPlayingTts = true
         requestAudioFocus(AudioAttributes.USAGE_MEDIA)
         if (!isBluetoothOutputConnected(am) && !isWiredHeadsetConnected(am)) {
             am.mode = AudioManager.MODE_NORMAL
@@ -98,6 +106,7 @@ class MainActivity : FlutterActivity() {
 
     private fun releaseAudioSession() {
         val am = audioManager ?: return
+        isPlayingTts = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focusRequest?.let { am.abandonAudioFocusRequest(it) }
             focusRequest = null

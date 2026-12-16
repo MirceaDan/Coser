@@ -17,6 +17,16 @@ abstract class LanguageCapabilityService {
 
   /// All ISO 639-1 codes supported by Google ML Kit on-device translation.
   Set<String> get mlKitSupportedLanguageCodes;
+
+  /// Automatically resolves the best-supported BCP-47 locale for a language,
+  /// preferring a country-appropriate regional variant when supported by the
+  /// device's actual ASR/TTS providers, without requiring manual variant selection.
+  String resolveBestLocale(
+    LanguageRecord language, {
+    CountryRecord? country,
+    Set<String>? deviceAsrLocales,
+    Set<String>? deviceTtsLocales,
+  });
 }
 
 class DefaultLanguageCapabilityService implements LanguageCapabilityService {
@@ -214,6 +224,81 @@ class DefaultLanguageCapabilityService implements LanguageCapabilityService {
 
   @override
   Set<String> get mlKitSupportedLanguageCodes => _mlKitLanguages;
+
+  @override
+  String resolveBestLocale(
+    LanguageRecord language, {
+    CountryRecord? country,
+    Set<String>? deviceAsrLocales,
+    Set<String>? deviceTtsLocales,
+  }) {
+    final code = language.code.toLowerCase();
+    final candidates = <String>[
+      if (country != null) '$code-${country.iso2.toUpperCase()}',
+      language.defaultBcp47,
+      for (final v in language.variants) v.bcp47,
+    ];
+
+    // Deduplicate while preserving priority order.
+    final seen = <String>{};
+    final ordered = <String>[];
+    for (final c in candidates) {
+      final norm = c.replaceAll('_', '-');
+      if (seen.add(norm.toLowerCase())) {
+        ordered.add(norm);
+      }
+    }
+
+    // If live device locales are known, pick the highest-priority variant
+    // supported by both ASR and TTS, then by ASR or TTS individually.
+    if (deviceAsrLocales != null || deviceTtsLocales != null) {
+      final asrNorm =
+          deviceAsrLocales
+              ?.map((e) => e.toLowerCase().replaceAll('_', '-'))
+              .toSet() ??
+          const <String>{};
+      final ttsNorm =
+          deviceTtsLocales
+              ?.map((e) => e.toLowerCase().replaceAll('_', '-'))
+              .toSet() ??
+          const <String>{};
+
+      if (asrNorm.isNotEmpty && ttsNorm.isNotEmpty) {
+        for (final cand in ordered) {
+          final low = cand.toLowerCase();
+          if (asrNorm.contains(low) && ttsNorm.contains(low)) {
+            return cand;
+          }
+        }
+      }
+      if (asrNorm.isNotEmpty) {
+        for (final cand in ordered) {
+          if (asrNorm.contains(cand.toLowerCase())) {
+            return cand;
+          }
+        }
+      }
+      if (ttsNorm.isNotEmpty) {
+        for (final cand in ordered) {
+          if (ttsNorm.contains(cand.toLowerCase())) {
+            return cand;
+          }
+        }
+      }
+    }
+
+    // Without live device locale data, prefer a known country variant if listed.
+    if (country != null) {
+      final countryTag = '$code-${country.iso2.toUpperCase()}'.toLowerCase();
+      for (final v in language.variants) {
+        if (v.bcp47.toLowerCase() == countryTag) {
+          return v.bcp47;
+        }
+      }
+    }
+
+    return language.defaultBcp47;
+  }
 
   @override
   LanguageCapability assessLanguage(

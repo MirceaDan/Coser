@@ -262,23 +262,18 @@ class ConversationScreen extends StatelessWidget {
 
                 const SizedBox(height: 10),
 
-                // 2. PATIENT PANEL (top — facing patient)
+                // 2. PATIENT PANEL (top — facing patient, localized in patient language)
                 _SpeakerPanel(
                   key: const Key('patient_panel'),
                   role: SpeakerRole.patient,
                   headerTitle:
-                      '${patientUi.patientTitle} — ${selLang?.displayLabelRo.toUpperCase() ?? "SELECTAȚI LIMBA"}',
+                      '${patientUi.patientTitle} — ${selLang?.language.autonym.toUpperCase() ?? "SELECTAȚI LIMBA"}',
                   headerSubtitle: selLang != null
-                      ? '${selLang.language.autonym} • ${selLang.bcp47}'
+                      ? '${selLang.language.nameRo} • ${selLang.bcp47}'
                       : 'Alegeți limba de pe hartă',
                   accentColor: CoserColors.teal,
                   softBg: CoserColors.tealSoft,
-                  micLabel:
-                      controller.stage == PipelineStage.listening &&
-                          controller.activeSpeaker == SpeakerRole.patient
-                      ? patientUi.stop
-                      : patientUi.tapToSpeak,
-                  replayLabel: patientUi.replay,
+                  uiStrings: patientUi,
                   controller: controller,
                   latestTurn: controller.latestPatientTurn,
                   enabled: selLang != null && (cap?.canPatientSpeak ?? false),
@@ -293,7 +288,7 @@ class ConversationScreen extends StatelessWidget {
 
                 const SizedBox(height: 12),
 
-                // 3. DOCTOR PANEL (bottom — facing physician / primary microphone)
+                // 3. DOCTOR PANEL (bottom — facing physician / primary microphone, always Romanian)
                 _SpeakerPanel(
                   key: const Key('doctor_panel'),
                   role: SpeakerRole.doctor,
@@ -301,12 +296,7 @@ class ConversationScreen extends StatelessWidget {
                   headerSubtitle: 'ro-RO → ${selLang?.bcp47 ?? "—"}',
                   accentColor: CoserColors.emergencyRed,
                   softBg: CoserColors.emergencyRedSoft,
-                  micLabel:
-                      controller.stage == PipelineStage.listening &&
-                          controller.activeSpeaker == SpeakerRole.doctor
-                      ? 'Opriți și traduceți'
-                      : 'Apăsați pentru a vorbi (RO)',
-                  replayLabel: 'Redă din nou',
+                  uiStrings: PatientLocalization.forLanguageCode('ro'),
                   controller: controller,
                   latestTurn: controller.latestDoctorTurn,
                   enabled:
@@ -508,8 +498,7 @@ class _SpeakerPanel extends StatelessWidget {
     required this.headerSubtitle,
     required this.accentColor,
     required this.softBg,
-    required this.micLabel,
-    required this.replayLabel,
+    required this.uiStrings,
     required this.controller,
     required this.latestTurn,
     required this.enabled,
@@ -521,26 +510,77 @@ class _SpeakerPanel extends StatelessWidget {
   final String headerSubtitle;
   final Color accentColor;
   final Color softBg;
-  final String micLabel;
-  final String replayLabel;
+  final PatientUiStrings uiStrings;
   final SessionController controller;
   final ConversationTurn? latestTurn;
   final bool enabled;
   final String? disabledReason;
 
+  String _formatElapsed(Duration d) {
+    final mins = d.inMinutes;
+    final secs = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  String _localizedStageLabel(PipelineStage stage) {
+    switch (stage) {
+      case PipelineStage.ready:
+        return uiStrings.ready;
+      case PipelineStage.listening:
+        return uiStrings.recording;
+      case PipelineStage.processingSpeech:
+        return uiStrings.processing;
+      case PipelineStage.translating:
+        return uiStrings.translating;
+      case PipelineStage.playingAudio:
+        return uiStrings.playing;
+      case PipelineStage.cancelled:
+        return uiStrings.cancel;
+      case PipelineStage.reviewingTranscript:
+      case PipelineStage.failed:
+      case PipelineStage.unsupported:
+        return stage.labelRo;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isActiveSpeaker = controller.activeSpeaker == role;
-    final isListening =
+    final isRecording =
         isActiveSpeaker && controller.stage == PipelineStage.listening;
+    final isProcessing =
+        isActiveSpeaker &&
+        (controller.stage == PipelineStage.processingSpeech ||
+            controller.stage == PipelineStage.translating ||
+            controller.stage == PipelineStage.playingAudio);
     final isBusyHere = isActiveSpeaker && controller.isBusy;
+
+    final String buttonLabel;
+    if (isRecording) {
+      buttonLabel = uiStrings.stop;
+    } else if (isActiveSpeaker &&
+        controller.stage == PipelineStage.processingSpeech) {
+      buttonLabel = uiStrings.processing;
+    } else if (isActiveSpeaker &&
+        controller.stage == PipelineStage.translating) {
+      buttonLabel = uiStrings.translating;
+    } else if (isActiveSpeaker &&
+        controller.stage == PipelineStage.playingAudio) {
+      buttonLabel = uiStrings.playing;
+    } else {
+      buttonLabel = uiStrings.tapToSpeak;
+    }
 
     return Card(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(
-          color: isListening ? accentColor : CoserColors.borderSubtle,
-          width: isListening ? 2.2 : 1.0,
+          color: isRecording
+              ? CoserColors.emergencyRed
+              : isProcessing
+              ? accentColor
+              : CoserColors.borderSubtle,
+          width: isRecording ? 2.6 : (isProcessing ? 1.8 : 1.0),
         ),
       ),
       child: Padding(
@@ -573,32 +613,81 @@ class _SpeakerPanel extends StatelessWidget {
                   ),
                 ),
                 _StagePill(
-                  stage: isActiveSpeaker
-                      ? controller.stage
-                      : PipelineStage.ready,
-                  accentColor: accentColor,
+                  label: _localizedStageLabel(
+                    isActiveSpeaker ? controller.stage : PipelineStage.ready,
+                  ),
+                  active:
+                      isActiveSpeaker &&
+                      controller.stage != PipelineStage.ready,
+                  accentColor: isRecording
+                      ? CoserColors.emergencyRed
+                      : accentColor,
                 ),
               ],
             ),
             const SizedBox(height: 12),
 
-            // Live partial transcript while listening
-            if (isListening && controller.partialTranscript.isNotEmpty)
+            // Unmistakable live recording indicator bar with elapsed timer
+            if (isRecording)
               Container(
+                key: Key('recording_indicator_${role.name}'),
                 width: double.infinity,
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 margin: const EdgeInsets.only(bottom: 10),
                 decoration: BoxDecoration(
-                  color: softBg,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  controller.partialTranscript,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontStyle: FontStyle.italic,
-                    color: CoserColors.navy,
+                  color: CoserColors.emergencyRedSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: CoserColors.emergencyRed,
+                    width: 1.4,
                   ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        const Icon(
+                          Icons.fiber_manual_record,
+                          color: CoserColors.emergencyRed,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            uiStrings.recording,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: CoserColors.emergencyRed,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          _formatElapsed(controller.recordingElapsed),
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: CoserColors.navy,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (controller.partialTranscript.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 6),
+                      Text(
+                        controller.partialTranscript,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontStyle: FontStyle.italic,
+                          color: CoserColors.navy,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
 
@@ -656,6 +745,7 @@ class _SpeakerPanel extends StatelessWidget {
             ],
 
             // Large accessible primary microphone button (>= 64px height)
+            // Explicit tap-to-start / tap-to-stop interaction model.
             Row(
               children: <Widget>[
                 Expanded(
@@ -664,17 +754,26 @@ class _SpeakerPanel extends StatelessWidget {
                     child: ElevatedButton.icon(
                       key: Key('mic_btn_${role.name}'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: isListening
+                        backgroundColor: isRecording
                             ? CoserColors.navy
                             : accentColor,
                         foregroundColor: Colors.white,
                       ),
-                      icon: Icon(
-                        isListening ? Icons.stop_circle : Icons.mic,
-                        size: 28,
-                      ),
+                      icon: isProcessing
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.6,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Icon(
+                              isRecording ? Icons.stop_circle : Icons.mic,
+                              size: 28,
+                            ),
                       label: Text(
-                        micLabel,
+                        buttonLabel,
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
@@ -682,7 +781,7 @@ class _SpeakerPanel extends StatelessWidget {
                       ),
                       onPressed: !enabled
                           ? null
-                          : isListening
+                          : isRecording
                           ? controller.stopListening
                           : (controller.isBusy
                                 ? null
@@ -707,7 +806,7 @@ class _SpeakerPanel extends StatelessWidget {
                     child: OutlinedButton.icon(
                       key: Key('replay_btn_${role.name}'),
                       icon: const Icon(Icons.volume_up),
-                      label: Text(replayLabel),
+                      label: Text(uiStrings.replay),
                       onPressed: controller.isBusy
                           ? null
                           : () => controller.replayTurn(latestTurn!),
@@ -724,14 +823,18 @@ class _SpeakerPanel extends StatelessWidget {
 }
 
 class _StagePill extends StatelessWidget {
-  const _StagePill({required this.stage, required this.accentColor});
+  const _StagePill({
+    required this.label,
+    required this.active,
+    required this.accentColor,
+  });
 
-  final PipelineStage stage;
+  final String label;
+  final bool active;
   final Color accentColor;
 
   @override
   Widget build(BuildContext context) {
-    final bool active = stage != PipelineStage.ready;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
@@ -744,7 +847,7 @@ class _StagePill extends StatelessWidget {
         ),
       ),
       child: Text(
-        stage.labelRo,
+        label,
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
