@@ -7,6 +7,7 @@ import '../models/country_language.dart';
 import '../models/language_capability.dart';
 import '../services/audio_session_service.dart';
 import '../services/country_language_service.dart';
+import '../services/generative_tts_service.dart';
 import '../services/language_capability_service.dart';
 import '../services/speech_recognition_service.dart';
 import '../services/text_to_speech_service.dart';
@@ -103,6 +104,20 @@ class SessionController extends ChangeNotifier {
   String? get missingVoiceLocale => _missingVoiceLocale;
   bool get hasMissingVoiceAction =>
       _missingVoiceLocale != null && _canInstallMissingVoiceData;
+  bool get isCloudTtsConfigured {
+    final tts = ttsService;
+    if (tts is HybridTextToSpeechService) return tts.isCloudConfigured;
+    if (tts is GeminiGenerativeTtsService) return tts.isConfigured;
+    return false;
+  }
+
+  bool get isCloudTtsEnabled {
+    final tts = ttsService;
+    if (tts is HybridTextToSpeechService) return tts.isCloudEnabled;
+    if (tts is GeminiGenerativeTtsService) return tts.isConfigured;
+    return false;
+  }
+
   bool get isBusy => _operationInFlight;
   Duration get recordingElapsed => _recordingElapsed;
   List<ConversationTurn> get history =>
@@ -143,6 +158,18 @@ class SessionController extends ChangeNotifier {
   void setReviewBeforeTranslate(bool value) {
     reviewBeforeTranslate = value;
     notifyListeners();
+  }
+
+  /// Explicitly enables or disables cloud generative TTS (when a backend proxy
+  /// is configured) so users retain informed control over internet speech synthesis.
+  Future<void> setCloudTtsEnabled(bool value) async {
+    final tts = ttsService;
+    if (tts is HybridTextToSpeechService) {
+      tts.setCloudEnabled(value);
+      _notifiedMissingVoiceLocales.clear();
+      _clearMissingVoiceNotice();
+      await refreshDeviceLocales();
+    }
   }
 
   /// Selecting a country updates the selected country WITHOUT silently
@@ -275,10 +302,11 @@ class SessionController extends ChangeNotifier {
 
   /// Starts push-to-talk recording for either Doctor (Romanian) or Patient (selected language).
   /// Guards against duplicate taps during recording/translation, while allowing
-  /// either speaker to interrupt active TTS playback and start speaking immediately.
+  /// either speaker to interrupt active TTS generation/playback and start speaking immediately.
   Future<void> startSpeaking(SpeakerRole speaker) async {
-    if (_stage == PipelineStage.playingAudio) {
-      // Emergency usability: interrupting TTS playback immediately returns to recording.
+    if (_stage == PipelineStage.playingAudio ||
+        _stage == PipelineStage.generatingAudio) {
+      // Emergency usability: interrupting TTS generation/playback immediately returns to recording.
       _operationEpoch++;
       _operationInFlight = false;
       _activeSpeaker = null;
@@ -584,7 +612,12 @@ class SessionController extends ChangeNotifier {
 
       // Automatically speak every successful translation in the destination language.
       if (translatedText.isNotEmpty) {
-        _stage = PipelineStage.playingAudio;
+        final usesCloudForTarget =
+            isCloudTtsEnabled &&
+            GeminiTtsLanguageRegistry.supportsLanguage(targetBcp47);
+        _stage = usesCloudForTarget
+            ? PipelineStage.generatingAudio
+            : PipelineStage.playingAudio;
         notifyListeners();
         try {
           _audioCapabilities = await audioSessionService
@@ -690,7 +723,8 @@ class SessionController extends ChangeNotifier {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
 
-    if (_stage == PipelineStage.playingAudio) {
+    if (_stage == PipelineStage.playingAudio ||
+        _stage == PipelineStage.generatingAudio) {
       _operationEpoch++;
       _operationInFlight = false;
       await ttsService.stop();
@@ -701,7 +735,12 @@ class SessionController extends ChangeNotifier {
     _operationInFlight = true;
     final epoch = ++_operationEpoch;
     _errorMessage = null;
-    _stage = PipelineStage.playingAudio;
+    final usesCloud =
+        isCloudTtsEnabled &&
+        GeminiTtsLanguageRegistry.supportsLanguage(bcp47Locale);
+    _stage = usesCloud
+        ? PipelineStage.generatingAudio
+        : PipelineStage.playingAudio;
     notifyListeners();
 
     try {
@@ -759,6 +798,7 @@ class SessionController extends ChangeNotifier {
   void _handleAudioInterruption(AudioInterruptionReason reason) {
     if (!_operationInFlight &&
         _stage != PipelineStage.listening &&
+        _stage != PipelineStage.generatingAudio &&
         _stage != PipelineStage.playingAudio) {
       return;
     }
@@ -777,6 +817,7 @@ class SessionController extends ChangeNotifier {
   Future<void> handleAppBackgrounded() async {
     if (_operationInFlight ||
         _stage == PipelineStage.listening ||
+        _stage == PipelineStage.generatingAudio ||
         _stage == PipelineStage.playingAudio) {
       await cancelCurrentOperation(silent: true);
     }

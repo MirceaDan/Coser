@@ -13,6 +13,7 @@ enum PipelineStage {
   reviewingTranscript,
   downloadingModels,
   translating,
+  generatingAudio,
   playingAudio,
   failed,
   unsupported,
@@ -32,6 +33,8 @@ enum PipelineStage {
         return 'Descarcă modelul offline...';
       case PipelineStage.translating:
         return 'Traduce...';
+      case PipelineStage.generatingAudio:
+        return 'Generează vocea...';
       case PipelineStage.playingAudio:
         return 'Redă traducerea...';
       case PipelineStage.failed:

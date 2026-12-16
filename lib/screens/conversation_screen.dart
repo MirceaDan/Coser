@@ -354,6 +354,27 @@ class ConversationScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
 
+                // Toggle: optional cloud generative TTS (only shown when EU proxy is configured)
+                if (controller.isCloudTtsConfigured)
+                  SwitchListTile(
+                    key: const Key('cloud_tts_toggle'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    title: const Text(
+                      'Voce AI multilingvă (Gemini TTS — necesită internet)',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Trimite doar textul tradus către proxy-ul UE; revine automat la vocea locală offline dacă lipsește conexiunea.',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    value: controller.isCloudTtsEnabled,
+                    onChanged: (v) => controller.setCloudTtsEnabled(v),
+                  ),
+
                 // Toggle: review transcript before translating
                 SwitchListTile(
                   dense: true,
@@ -550,6 +571,8 @@ class _SpeakerPanel extends StatelessWidget {
         return stage.labelRo;
       case PipelineStage.translating:
         return uiStrings.translating;
+      case PipelineStage.generatingAudio:
+        return stage.labelRo;
       case PipelineStage.playingAudio:
         return uiStrings.playing;
       case PipelineStage.cancelled:
@@ -571,6 +594,7 @@ class _SpeakerPanel extends StatelessWidget {
         (controller.stage == PipelineStage.processingSpeech ||
             controller.stage == PipelineStage.downloadingModels ||
             controller.stage == PipelineStage.translating ||
+            controller.stage == PipelineStage.generatingAudio ||
             controller.stage == PipelineStage.playingAudio);
     final isBusyHere = isActiveSpeaker && controller.isBusy;
 
@@ -586,6 +610,9 @@ class _SpeakerPanel extends StatelessWidget {
     } else if (isActiveSpeaker &&
         controller.stage == PipelineStage.translating) {
       buttonLabel = uiStrings.translating;
+    } else if (isActiveSpeaker &&
+        controller.stage == PipelineStage.generatingAudio) {
+      buttonLabel = 'Generează vocea...';
     } else if (isActiveSpeaker &&
         controller.stage == PipelineStage.playingAudio) {
       buttonLabel = uiStrings.playing;
@@ -806,7 +833,10 @@ class _SpeakerPanel extends StatelessWidget {
                           : isRecording
                           ? controller.stopListening
                           : (controller.isBusy &&
-                                controller.stage != PipelineStage.playingAudio
+                                controller.stage !=
+                                    PipelineStage.playingAudio &&
+                                controller.stage !=
+                                    PipelineStage.generatingAudio
                                 ? null
                                 : () => controller.startSpeaking(role)),
                     ),

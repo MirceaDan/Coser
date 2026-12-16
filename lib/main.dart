@@ -7,6 +7,7 @@ import 'screens/country_language_screen.dart';
 import 'services/audio_session_service.dart';
 import 'services/country_language_service.dart';
 import 'services/emergency_phrase_service.dart';
+import 'services/generative_tts_service.dart';
 import 'services/language_capability_service.dart';
 import 'services/speech_recognition_service.dart';
 import 'services/text_to_speech_service.dart';
@@ -22,6 +23,12 @@ const String _kCloudTranslateEndpoint = String.fromEnvironment(
 const String _kCloudTranslateToken = String.fromEnvironment(
   'COSER_TRANSLATE_TOKEN',
 );
+
+/// Optional EU generative TTS backend proxy (Gemini 3.8 Flash / Flash-Lite TTS)
+/// configured at build time via `--dart-define=COSER_TTS_ENDPOINT=https://...`.
+/// Provider API keys and GCP credentials are NEVER embedded in the Android APK.
+const String _kCloudTtsEndpoint = String.fromEnvironment('COSER_TTS_ENDPOINT');
+const String _kCloudTtsToken = String.fromEnvironment('COSER_TTS_TOKEN');
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -73,12 +80,26 @@ class _CoserAppState extends State<CoserApp> with WidgetsBindingObserver {
         cloud: cloudService,
       );
 
+      final generativeTts = _kCloudTtsEndpoint.isNotEmpty
+          ? GeminiGenerativeTtsService(
+              endpointUrl: _kCloudTtsEndpoint,
+              bearerToken: _kCloudTtsToken,
+            )
+          : null;
+      final ttsService = HybridTextToSpeechService(
+        onDevice: DeviceTextToSpeechService(),
+        generative: generativeTts,
+        // Opt-in by default so clinical utterances are never sent to a cloud
+        // endpoint without explicit user choice.
+        cloudEnabledByDefault: false,
+      );
+
       _controller = SessionController(
         countryLanguageService: clService,
         capabilityService: capabilityService,
         speechService: DeviceSpeechRecognitionService(),
         translationService: translationService,
-        ttsService: DeviceTextToSpeechService(),
+        ttsService: ttsService,
         audioSessionService: NativeAudioSessionService(),
         cloudTranslationConfigured: cloudService?.isConfigured ?? false,
       );
