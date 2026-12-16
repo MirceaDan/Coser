@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'screens/conversation_screen.dart';
@@ -119,6 +121,7 @@ class _CoserAppState extends State<CoserApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     if (_ownsController) {
+      unawaited(_controller.translationService.dispose());
       _controller.dispose();
     }
     super.dispose();

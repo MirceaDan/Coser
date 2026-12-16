@@ -145,16 +145,26 @@ class MockTranslationService implements TranslationService {
 
   @override
   bool supportsLanguagePair(String sourceCode, String targetCode) {
-    return supportedCodes.contains(sourceCode.toLowerCase()) &&
-        supportedCodes.contains(targetCode.toLowerCase());
+    final src = normalizeTranslationLanguageCode(sourceCode);
+    final dst = normalizeTranslationLanguageCode(targetCode);
+    return supportedCodes.contains(src) && supportedCodes.contains(dst);
   }
+
+  @override
+  Future<void> ensureModelsReady({
+    required String sourceLanguageCode,
+    required String targetLanguageCode,
+    Duration timeout = const Duration(seconds: 90),
+    void Function(String languageCode)? onDownloadingModel,
+  }) async {}
 
   @override
   Future<TranslationResult> translate({
     required String text,
     required String sourceLanguageCode,
     required String targetLanguageCode,
-    Duration timeout = const Duration(seconds: 15),
+    Duration timeout = const Duration(seconds: 25),
+    void Function(String languageCode)? onDownloadingModel,
   }) async {
     translateCalls++;
     if (!supportsLanguagePair(sourceLanguageCode, targetLanguageCode)) {

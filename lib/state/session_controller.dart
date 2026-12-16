@@ -65,6 +65,8 @@ class SessionController extends ChangeNotifier {
   String? _statusMessage;
   String? _errorMessage;
   bool _permissionPermanentlyDenied = false;
+  bool _isDownloadingModels = false;
+  String? _downloadingModelCode;
 
   /// Monotonically incremented on cancel, language change, or session clear
   /// so in-flight async ASR/MT/TTS results are discarded safely.
@@ -92,6 +94,8 @@ class SessionController extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
   bool get permissionPermanentlyDenied => _permissionPermanentlyDenied;
+  bool get isDownloadingModels => _isDownloadingModels;
+  String? get downloadingModelCode => _downloadingModelCode;
   bool get isBusy => _operationInFlight;
   Duration get recordingElapsed => _recordingElapsed;
   List<ConversationTurn> get history =>
@@ -187,8 +191,62 @@ class SessionController extends ChangeNotifier {
       _stage = PipelineStage.ready;
       _statusMessage =
           'Limba activă: ${_selectedLanguage!.displayLabelRo} ($resolvedBcp47)';
+      if (translationService.supportsLanguagePair('ro', language.code)) {
+        unawaited(
+          _prewarmTranslationModels(
+            sourceCode: 'ro',
+            targetCode: language.code,
+            epoch: _operationEpoch,
+          ),
+        );
+      }
     }
     notifyListeners();
+  }
+
+  Future<void> _prewarmTranslationModels({
+    required String sourceCode,
+    required String targetCode,
+    required int epoch,
+  }) async {
+    try {
+      await translationService.ensureModelsReady(
+        sourceLanguageCode: sourceCode,
+        targetLanguageCode: targetCode,
+        onDownloadingModel: (code) {
+          if (_operationEpoch != epoch) return;
+          _isDownloadingModels = true;
+          _downloadingModelCode = code;
+          _statusMessage =
+              'Se descarcă pachetul offline de traducere ($code)...';
+          notifyListeners();
+        },
+      );
+      if (_operationEpoch != epoch) return;
+      if (_isDownloadingModels) {
+        _isDownloadingModels = false;
+        _downloadingModelCode = null;
+        final sel = _selectedLanguage;
+        if (sel != null && _stage == PipelineStage.ready) {
+          _statusMessage =
+              'Pachetul offline este pregătit: ${sel.displayLabelRo} (${sel.bcp47})';
+        }
+        notifyListeners();
+      }
+    } on TranslationException catch (e) {
+      if (_operationEpoch != epoch) return;
+      _isDownloadingModels = false;
+      _downloadingModelCode = null;
+      if (_stage == PipelineStage.ready) {
+        _statusMessage = e.message;
+      }
+      notifyListeners();
+    } catch (_) {
+      if (_operationEpoch != epoch) return;
+      _isDownloadingModels = false;
+      _downloadingModelCode = null;
+      notifyListeners();
+    }
   }
 
   void _recomputeCapability() {
@@ -396,9 +454,21 @@ class SessionController extends ChangeNotifier {
         text: recognition.transcript,
         sourceLanguageCode: sourceCode,
         targetLanguageCode: targetCode,
+        onDownloadingModel: (code) {
+          if (_operationEpoch != epoch) return;
+          _isDownloadingModels = true;
+          _downloadingModelCode = code;
+          _stage = PipelineStage.downloadingModels;
+          _statusMessage =
+              'Se descarcă pachetul offline de traducere ($code)...';
+          notifyListeners();
+        },
       );
 
       if (_operationEpoch != epoch) return;
+      _isDownloadingModels = false;
+      _downloadingModelCode = null;
+      _stage = PipelineStage.translating;
 
       var turn = ConversationTurn(
         id: turnId,
@@ -444,8 +514,11 @@ class SessionController extends ChangeNotifier {
       if (_operationEpoch != epoch) return;
       _stage = PipelineStage.ready;
       _partialTranscript = '';
+      _statusMessage = null;
     } on TranslationException catch (e) {
       if (_operationEpoch != epoch) return;
+      _isDownloadingModels = false;
+      _downloadingModelCode = null;
       // Preserve original transcript on translation failure!
       _history.add(
         ConversationTurn(
@@ -463,8 +536,33 @@ class SessionController extends ChangeNotifier {
           errorMessage: e.message,
         ),
       );
-      _stage = PipelineStage.failed;
+      _stage = e.code == TranslationFailureCode.unsupportedLanguage
+          ? PipelineStage.unsupported
+          : PipelineStage.failed;
       _errorMessage = e.message;
+    } catch (_) {
+      if (_operationEpoch != epoch) return;
+      _isDownloadingModels = false;
+      _downloadingModelCode = null;
+      const fallbackMsg = 'Eroare neașteptată în timpul traducerii.';
+      _history.add(
+        ConversationTurn(
+          id: turnId,
+          speaker: speaker,
+          sourceLanguageCode: sourceCode,
+          sourceBcp47: sourceBcp47,
+          targetLanguageCode: targetCode,
+          targetBcp47: targetBcp47,
+          originalTranscript: recognition.transcript,
+          translatedText: null,
+          timestamp: DateTime.now(),
+          confidence: recognition.confidence,
+          lowConfidenceWarning: recognition.lowConfidenceWarning,
+          errorMessage: fallbackMsg,
+        ),
+      );
+      _stage = PipelineStage.failed;
+      _errorMessage = fallbackMsg;
     }
   }
 

@@ -247,7 +247,19 @@ class ConversationScreen extends StatelessWidget {
                         ? openAppSettings
                         : null,
                   )
-                else if (controller.statusMessage != null)
+                else if (controller.isDownloadingModels) ...<Widget>[
+                  _AlertBanner(
+                    message:
+                        controller.statusMessage ??
+                        'Se descarcă pachetul offline de traducere...',
+                    isError: false,
+                  ),
+                  const SizedBox(height: 6),
+                  const LinearProgressIndicator(
+                    key: Key('model_download_progress'),
+                    color: CoserColors.teal,
+                  ),
+                ] else if (controller.statusMessage != null)
                   _AlertBanner(
                     message: controller.statusMessage!,
                     isError: false,
@@ -530,6 +542,8 @@ class _SpeakerPanel extends StatelessWidget {
         return uiStrings.recording;
       case PipelineStage.processingSpeech:
         return uiStrings.processing;
+      case PipelineStage.downloadingModels:
+        return stage.labelRo;
       case PipelineStage.translating:
         return uiStrings.translating;
       case PipelineStage.playingAudio:
@@ -551,6 +565,7 @@ class _SpeakerPanel extends StatelessWidget {
     final isProcessing =
         isActiveSpeaker &&
         (controller.stage == PipelineStage.processingSpeech ||
+            controller.stage == PipelineStage.downloadingModels ||
             controller.stage == PipelineStage.translating ||
             controller.stage == PipelineStage.playingAudio);
     final isBusyHere = isActiveSpeaker && controller.isBusy;
@@ -561,6 +576,9 @@ class _SpeakerPanel extends StatelessWidget {
     } else if (isActiveSpeaker &&
         controller.stage == PipelineStage.processingSpeech) {
       buttonLabel = uiStrings.processing;
+    } else if (isActiveSpeaker &&
+        controller.stage == PipelineStage.downloadingModels) {
+      buttonLabel = 'Descarcă modelul...';
     } else if (isActiveSpeaker &&
         controller.stage == PipelineStage.translating) {
       buttonLabel = uiStrings.translating;

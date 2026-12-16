@@ -11,6 +11,7 @@ enum PipelineStage {
   listening,
   processingSpeech,
   reviewingTranscript,
+  downloadingModels,
   translating,
   playingAudio,
   failed,
@@ -27,6 +28,8 @@ enum PipelineStage {
         return 'Procesează vocea...';
       case PipelineStage.reviewingTranscript:
         return 'Verificați transcrierea';
+      case PipelineStage.downloadingModels:
+        return 'Descarcă modelul offline...';
       case PipelineStage.translating:
         return 'Traduce...';
       case PipelineStage.playingAudio:
