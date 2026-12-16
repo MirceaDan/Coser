@@ -27,6 +27,16 @@ abstract class LanguageCapabilityService {
     Set<String>? deviceAsrLocales,
     Set<String>? deviceTtsLocales,
   });
+
+  /// Resolves the best BCP-47 locale specifically for Text-to-Speech,
+  /// independently of speech-recognition locales, strictly within the same
+  /// language (never substituting an unrelated language).
+  String resolveBestTtsLocale(
+    LanguageRecord language, {
+    String? preferredBcp47,
+    CountryRecord? country,
+    Set<String>? deviceTtsLocales,
+  });
 }
 
 class DefaultLanguageCapabilityService implements LanguageCapabilityService {
@@ -288,6 +298,65 @@ class DefaultLanguageCapabilityService implements LanguageCapabilityService {
     }
 
     // Without live device locale data, prefer a known country variant if listed.
+    if (country != null) {
+      final countryTag = '$code-${country.iso2.toUpperCase()}'.toLowerCase();
+      for (final v in language.variants) {
+        if (v.bcp47.toLowerCase() == countryTag) {
+          return v.bcp47;
+        }
+      }
+    }
+
+    return language.defaultBcp47;
+  }
+
+  @override
+  String resolveBestTtsLocale(
+    LanguageRecord language, {
+    String? preferredBcp47,
+    CountryRecord? country,
+    Set<String>? deviceTtsLocales,
+  }) {
+    final code = language.code.toLowerCase();
+    final candidates = <String>[
+      if (preferredBcp47 != null && preferredBcp47.trim().isNotEmpty)
+        preferredBcp47,
+      if (country != null) '$code-${country.iso2.toUpperCase()}',
+      language.defaultBcp47,
+      for (final v in language.variants) v.bcp47,
+    ];
+
+    final seen = <String>{};
+    final ordered = <String>[];
+    for (final c in candidates) {
+      final norm = c.replaceAll('_', '-');
+      if (seen.add(norm.toLowerCase())) {
+        ordered.add(norm);
+      }
+    }
+
+    if (deviceTtsLocales != null && deviceTtsLocales.isNotEmpty) {
+      final normalizedByLower = <String, String>{};
+      for (final raw in deviceTtsLocales) {
+        final norm = raw.replaceAll('_', '-');
+        normalizedByLower[norm.toLowerCase()] = norm;
+      }
+
+      // 1. Exact candidate match (country variant -> default -> other variants).
+      for (final cand in ordered) {
+        final match = normalizedByLower[cand.toLowerCase()];
+        if (match != null) return match;
+      }
+
+      // 2. Any installed TTS locale strictly for the same base language.
+      for (final entry in normalizedByLower.entries) {
+        if (entry.key == code || entry.key.startsWith('$code-')) {
+          return entry.value;
+        }
+      }
+    }
+
+    // Without live device TTS data, prefer a known country variant if listed.
     if (country != null) {
       final countryTag = '$code-${country.iso2.toUpperCase()}'.toLowerCase();
       for (final v in language.variants) {

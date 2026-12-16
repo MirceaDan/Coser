@@ -67,6 +67,10 @@ class SessionController extends ChangeNotifier {
   bool _permissionPermanentlyDenied = false;
   bool _isDownloadingModels = false;
   String? _downloadingModelCode;
+  String? _missingVoiceLocale;
+  String? _missingVoiceEngine;
+  bool _canInstallMissingVoiceData = false;
+  final Set<String> _notifiedMissingVoiceLocales = <String>{};
 
   /// Monotonically incremented on cancel, language change, or session clear
   /// so in-flight async ASR/MT/TTS results are discarded safely.
@@ -96,6 +100,9 @@ class SessionController extends ChangeNotifier {
   bool get permissionPermanentlyDenied => _permissionPermanentlyDenied;
   bool get isDownloadingModels => _isDownloadingModels;
   String? get downloadingModelCode => _downloadingModelCode;
+  String? get missingVoiceLocale => _missingVoiceLocale;
+  bool get hasMissingVoiceAction =>
+      _missingVoiceLocale != null && _canInstallMissingVoiceData;
   bool get isBusy => _operationInFlight;
   Duration get recordingElapsed => _recordingElapsed;
   List<ConversationTurn> get history =>
@@ -181,6 +188,8 @@ class SessionController extends ChangeNotifier {
     _pendingReviewRecognition = null;
     _pendingReviewSpeaker = null;
     _errorMessage = null;
+    _clearMissingVoiceNotice();
+    _notifiedMissingVoiceLocales.clear();
     _recomputeCapability();
 
     if (_capability?.pipelineStatus == PipelineSupportStatus.unsupported) {
@@ -265,9 +274,16 @@ class SessionController extends ChangeNotifier {
   }
 
   /// Starts push-to-talk recording for either Doctor (Romanian) or Patient (selected language).
-  /// Guards against duplicate taps and ensures TTS is stopped before recording.
+  /// Guards against duplicate taps during recording/translation, while allowing
+  /// either speaker to interrupt active TTS playback and start speaking immediately.
   Future<void> startSpeaking(SpeakerRole speaker) async {
-    if (_operationInFlight) {
+    if (_stage == PipelineStage.playingAudio) {
+      // Emergency usability: interrupting TTS playback immediately returns to recording.
+      _operationEpoch++;
+      _operationInFlight = false;
+      _activeSpeaker = null;
+      await ttsService.stop();
+    } else if (_operationInFlight) {
       // Prevent duplicate concurrent requests from rapid taps.
       return;
     }
@@ -432,6 +448,77 @@ class SessionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  String _resolveRomanianTtsLocale() {
+    final ttsLocales = _deviceTtsLocales;
+    if (ttsLocales != null && ttsLocales.isNotEmpty) {
+      for (final raw in ttsLocales) {
+        final norm = raw.replaceAll('_', '-');
+        if (norm.toLowerCase() == 'ro-ro') return norm;
+      }
+      for (final raw in ttsLocales) {
+        final norm = raw.replaceAll('_', '-');
+        final low = norm.toLowerCase();
+        if (low == 'ro' || low.startsWith('ro-')) return norm;
+      }
+    }
+    return 'ro-RO';
+  }
+
+  void _clearMissingVoiceNotice() {
+    _missingVoiceLocale = null;
+    _missingVoiceEngine = null;
+    _canInstallMissingVoiceData = false;
+  }
+
+  void _recordTtsError(
+    TextToSpeechException error, {
+    required String fallbackLocale,
+    required bool forceShowBanner,
+  }) {
+    final locale = error.requestedLocale ?? fallbackLocale;
+    final localeKey = locale.toLowerCase();
+    final isMissingOrUnsupported =
+        error.code == TtsFailureCode.missingVoiceData ||
+        error.code == TtsFailureCode.unsupportedLocale;
+
+    if (isMissingOrUnsupported) {
+      _missingVoiceLocale = locale;
+      _missingVoiceEngine = error.recommendedEngine;
+      _canInstallMissingVoiceData = error.canInstallVoiceData;
+      final alreadyNotified = _notifiedMissingVoiceLocales.contains(localeKey);
+      if (!alreadyNotified || forceShowBanner) {
+        _notifiedMissingVoiceLocales.add(localeKey);
+        _errorMessage = error.message;
+      }
+    } else {
+      _clearMissingVoiceNotice();
+      _errorMessage = error.message;
+    }
+  }
+
+  /// Opens the Android TTS voice-data installer for the missing voice locale
+  /// (falling back to Android TTS settings) and refreshes available locales.
+  Future<bool> openTtsVoiceInstall() async {
+    final opened = await ttsService.openInstallVoiceData(
+      enginePackage: _missingVoiceEngine,
+    );
+    _notifiedMissingVoiceLocales.clear();
+    _clearMissingVoiceNotice();
+    _errorMessage = null;
+    notifyListeners();
+    return opened;
+  }
+
+  /// Opens platform Text-to-Speech settings.
+  Future<bool> openTtsSettings() async {
+    final opened = await ttsService.openTtsSettings();
+    _notifiedMissingVoiceLocales.clear();
+    _clearMissingVoiceNotice();
+    _errorMessage = null;
+    notifyListeners();
+    return opened;
+  }
+
   Future<void> _translateAndPlay({
     required SpeakerRole speaker,
     required RecognitionResult recognition,
@@ -443,7 +530,14 @@ class SessionController extends ChangeNotifier {
     final sourceCode = speaker == SpeakerRole.doctor ? 'ro' : sel.language.code;
     final sourceBcp47 = speaker == SpeakerRole.doctor ? 'ro-RO' : sel.bcp47;
     final targetCode = speaker == SpeakerRole.doctor ? sel.language.code : 'ro';
-    final targetBcp47 = speaker == SpeakerRole.doctor ? sel.bcp47 : 'ro-RO';
+    final targetBcp47 = speaker == SpeakerRole.doctor
+        ? capabilityService.resolveBestTtsLocale(
+            sel.language,
+            preferredBcp47: sel.bcp47,
+            country: _selectedCountry,
+            deviceTtsLocales: _deviceTtsLocales,
+          )
+        : _resolveRomanianTtsLocale();
 
     _stage = PipelineStage.translating;
     notifyListeners();
@@ -470,6 +564,7 @@ class SessionController extends ChangeNotifier {
       _downloadingModelCode = null;
       _stage = PipelineStage.translating;
 
+      final translatedText = translation.translatedText.trim();
       var turn = ConversationTurn(
         id: turnId,
         speaker: speaker,
@@ -478,7 +573,7 @@ class SessionController extends ChangeNotifier {
         targetLanguageCode: targetCode,
         targetBcp47: targetBcp47,
         originalTranscript: recognition.transcript,
-        translatedText: translation.translatedText,
+        translatedText: translatedText,
         timestamp: DateTime.now(),
         confidence: recognition.confidence,
         lowConfidenceWarning: recognition.lowConfidenceWarning,
@@ -487,27 +582,46 @@ class SessionController extends ChangeNotifier {
       );
       _history.add(turn);
 
-      // Play translated speech through loudspeaker if TTS is supported.
-      final canSpeakTarget =
-          speaker == SpeakerRole.patient || (_capability?.ttsAvailable ?? true);
-      if (canSpeakTarget) {
+      // Automatically speak every successful translation in the destination language.
+      if (translatedText.isNotEmpty) {
         _stage = PipelineStage.playingAudio;
         notifyListeners();
         try {
           _audioCapabilities = await audioSessionService
               .configureForLoudspeakerPlayback();
+          if (_operationEpoch != epoch) return;
           await ttsService.speak(
-            text: translation.translatedText,
+            text: translatedText,
             bcp47Locale: targetBcp47,
           );
           if (_operationEpoch != epoch) return;
           _history[_history.length - 1] = turn.copyWith(ttsPlayed: true);
+          _notifiedMissingVoiceLocales.remove(targetBcp47.toLowerCase());
+          if (_missingVoiceLocale?.toLowerCase() == targetBcp47.toLowerCase()) {
+            _clearMissingVoiceNotice();
+          }
         } on TextToSpeechException catch (ttsErr) {
           if (_operationEpoch != epoch) return;
           _history[_history.length - 1] = turn.copyWith(
             errorMessage: ttsErr.message,
           );
-          _errorMessage = ttsErr.message;
+          _recordTtsError(
+            ttsErr,
+            fallbackLocale: targetBcp47,
+            forceShowBanner: false,
+          );
+        } catch (_) {
+          if (_operationEpoch != epoch) return;
+          const fallbackTtsMsg =
+              'Redarea audio a eșuat. Textul tradus rămâne afișat pe ecran.';
+          _history[_history.length - 1] = turn.copyWith(
+            errorMessage: fallbackTtsMsg,
+          );
+          _errorMessage = fallbackTtsMsg;
+        } finally {
+          if (_operationEpoch == epoch) {
+            await audioSessionService.releaseAudioSession();
+          }
         }
       }
 
@@ -567,11 +681,23 @@ class SessionController extends ChangeNotifier {
   }
 
   /// Replays a translated utterance (or emergency phrase) via loudspeaker.
+  /// Never interferes with an active recording or translation, and stops any
+  /// currently playing audio cleanly so duplicate simultaneous playback cannot occur.
   Future<void> playText({
     required String text,
     required String bcp47Locale,
   }) async {
-    if (_operationInFlight) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    if (_stage == PipelineStage.playingAudio) {
+      _operationEpoch++;
+      _operationInFlight = false;
+      await ttsService.stop();
+    } else if (_operationInFlight) {
+      return;
+    }
+
     _operationInFlight = true;
     final epoch = ++_operationEpoch;
     _errorMessage = null;
@@ -582,15 +708,26 @@ class SessionController extends ChangeNotifier {
       await speechService.cancelListening();
       _audioCapabilities = await audioSessionService
           .configureForLoudspeakerPlayback();
-      await ttsService.speak(text: text, bcp47Locale: bcp47Locale);
       if (_operationEpoch != epoch) return;
+      await ttsService.speak(text: trimmed, bcp47Locale: bcp47Locale);
+      if (_operationEpoch != epoch) return;
+      _notifiedMissingVoiceLocales.remove(bcp47Locale.toLowerCase());
+      if (_missingVoiceLocale?.toLowerCase() == bcp47Locale.toLowerCase()) {
+        _clearMissingVoiceNotice();
+      }
       _stage = PipelineStage.ready;
     } on TextToSpeechException catch (e) {
       if (_operationEpoch != epoch) return;
-      _stage = PipelineStage.failed;
-      _errorMessage = e.message;
+      _recordTtsError(e, fallbackLocale: bcp47Locale, forceShowBanner: true);
+      _stage = PipelineStage.ready;
+    } catch (_) {
+      if (_operationEpoch != epoch) return;
+      _errorMessage =
+          'Redarea audio a eșuat. Textul tradus rămâne afișat pe ecran.';
+      _stage = PipelineStage.ready;
     } finally {
       if (_operationEpoch == epoch) {
+        await audioSessionService.releaseAudioSession();
         _operationInFlight = false;
       }
       notifyListeners();
@@ -653,6 +790,8 @@ class SessionController extends ChangeNotifier {
     _pendingReviewSpeaker = null;
     _partialTranscript = '';
     _errorMessage = null;
+    _clearMissingVoiceNotice();
+    _notifiedMissingVoiceLocales.clear();
     _statusMessage = 'Sesiune încheiată. Datele conversației au fost șterse.';
     _stage = PipelineStage.ready;
     notifyListeners();

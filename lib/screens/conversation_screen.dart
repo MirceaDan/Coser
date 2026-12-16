@@ -242,9 +242,13 @@ class ConversationScreen extends StatelessWidget {
                     isError: true,
                     actionLabel: controller.permissionPermanentlyDenied
                         ? 'Setări'
+                        : controller.hasMissingVoiceAction
+                        ? 'Instalează voce'
                         : null,
                     onAction: controller.permissionPermanentlyDenied
                         ? openAppSettings
+                        : controller.hasMissingVoiceAction
+                        ? () => controller.openTtsVoiceInstall()
                         : null,
                   )
                 else if (controller.isDownloadingModels) ...<Widget>[
@@ -801,7 +805,8 @@ class _SpeakerPanel extends StatelessWidget {
                           ? null
                           : isRecording
                           ? controller.stopListening
-                          : (controller.isBusy
+                          : (controller.isBusy &&
+                                controller.stage != PipelineStage.playingAudio
                                 ? null
                                 : () => controller.startSpeaking(role)),
                     ),

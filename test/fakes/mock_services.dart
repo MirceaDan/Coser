@@ -216,9 +216,14 @@ class MockTextToSpeechService implements TextToSpeechService {
 
   final Set<String> availableLocales;
   TextToSpeechException? nextError;
+  Completer<void>? manualSpeakCompleter;
+  Completer<void>? _activeSpeakCompleter;
   final List<({String text, String locale})> spokenLog =
       <({String text, String locale})>[];
   int stopCalls = 0;
+  int openInstallCalls = 0;
+  int openSettingsCalls = 0;
+  String? lastInstallEngine;
   bool _speaking = false;
 
   @override
@@ -226,6 +231,32 @@ class MockTextToSpeechService implements TextToSpeechService {
 
   @override
   Future<Set<String>> getAvailableLocales() async => availableLocales;
+
+  @override
+  Future<TtsVoiceAvailability> checkLocaleAvailability(
+    String bcp47Locale,
+  ) async {
+    final norm = bcp47Locale.replaceAll('_', '-');
+    final base = norm.split('-').first.toLowerCase();
+    for (final loc in availableLocales) {
+      final low = loc.toLowerCase();
+      if (low == norm.toLowerCase() ||
+          low == base ||
+          low.startsWith('$base-')) {
+        return TtsVoiceAvailability(
+          status: TtsAvailabilityStatus.available,
+          requestedLocale: norm,
+          resolvedLocale: loc,
+          hasOfflineVoice: true,
+        );
+      }
+    }
+    return TtsVoiceAvailability(
+      status: TtsAvailabilityStatus.missingVoiceData,
+      requestedLocale: norm,
+      canInstallVoiceData: true,
+    );
+  }
 
   @override
   Future<void> speak({
@@ -237,6 +268,15 @@ class MockTextToSpeechService implements TextToSpeechService {
     }
     _speaking = true;
     spokenLog.add((text: text, locale: bcp47Locale));
+    final completer = manualSpeakCompleter;
+    if (completer != null) {
+      manualSpeakCompleter = null;
+      _activeSpeakCompleter = completer;
+      await completer.future;
+      if (identical(_activeSpeakCompleter, completer)) {
+        _activeSpeakCompleter = null;
+      }
+    }
     _speaking = false;
   }
 
@@ -244,6 +284,24 @@ class MockTextToSpeechService implements TextToSpeechService {
   Future<void> stop() async {
     stopCalls++;
     _speaking = false;
+    final active = _activeSpeakCompleter;
+    _activeSpeakCompleter = null;
+    if (active != null && !active.isCompleted) {
+      active.complete();
+    }
+  }
+
+  @override
+  Future<bool> openInstallVoiceData({String? enginePackage}) async {
+    openInstallCalls++;
+    lastInstallEngine = enginePackage;
+    return true;
+  }
+
+  @override
+  Future<bool> openTtsSettings() async {
+    openSettingsCalls++;
+    return true;
   }
 
   @override
