@@ -10,16 +10,31 @@ project 'Runner', {
 }
 
 def flutter_root
+  podhelper_rel = File.join('packages', 'flutter_tools', 'bin', 'podhelper.rb')
   generated_xcode_build_settings_path = File.expand_path(File.join('..', 'Flutter', 'Generated.xcconfig'), __FILE__)
-  unless File.exist?(generated_xcode_build_settings_path)
-    raise "#{generated_xcode_build_settings_path} must exist. If you're running pod install manually, make sure flutter pub get is executed first"
+
+  if File.exist?(generated_xcode_build_settings_path)
+    File.foreach(generated_xcode_build_settings_path) do |line|
+      matches = line.match(/FLUTTER_ROOT\=(.*)/)
+      if matches
+        candidate = matches[1].strip
+        return candidate if File.exist?(File.join(candidate, podhelper_rel))
+      end
+    end
   end
 
-  File.foreach(generated_xcode_build_settings_path) do |line|
-    matches = line.match(/FLUTTER_ROOT\=(.*)/)
-    return matches[1].strip if matches
+  env_root = ENV['FLUTTER_ROOT']
+  if env_root && !env_root.empty? && File.exist?(File.join(env_root, podhelper_rel))
+    return env_root
   end
-  raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}. Try deleting Generated.xcconfig, then run flutter pub get"
+
+  flutter_bin = `which flutter 2>/dev/null`.strip
+  if !flutter_bin.empty? && File.exist?(flutter_bin)
+    resolved_root = File.expand_path(File.join(File.dirname(File.realpath(flutter_bin)), '..'))
+    return resolved_root if File.exist?(File.join(resolved_root, podhelper_rel))
+  end
+
+  raise "Valid FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}, ENV['FLUTTER_ROOT'], or PATH. Delete ios/Flutter/Generated.xcconfig and run 'flutter pub get' and 'flutter build ios --config-only --no-codesign'."
 end
 
 require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
