@@ -46,29 +46,64 @@ jobs:
 
       - name: Install Flutter dependencies & verify tests
         run: |
+          rm -f ios/Flutter/Generated.xcconfig ios/Flutter/flutter_export_environment.sh
           flutter pub get
           flutter analyze
           flutter test
+
+      - name: Regenerate iOS Flutter configuration for macOS runner
+        run: |
+          flutter precache --ios
+          flutter build ios --config-only --no-codesign
+          grep '^FLUTTER_ROOT=' ios/Flutter/Generated.xcconfig
 
       - name: Install CocoaPods dependencies
         working-directory: ios
         run: pod install --repo-update
 
-      - name: Build iOS Simulator app (for Simulator testing)
+      - name: Build iOS Simulator app (for macOS Simulator testing)
         run: |
           flutter build ios --simulator
+          if [[ ! -d build/ios/iphonesimulator/Runner.app ]]; then
+            echo "ERROR: Simulator Runner.app not found at build/ios/iphonesimulator/Runner.app" >&2
+            exit 1
+          fi
           mkdir -p releases/ios/simulator
+          rm -rf releases/ios/simulator/Runner.app releases/ios/coser-ios-simulator.app.zip
           cp -R build/ios/iphonesimulator/Runner.app releases/ios/simulator/Runner.app
           (cd releases/ios/simulator && zip -r -y ../coser-ios-simulator.app.zip Runner.app)
+          unzip -tq releases/ios/coser-ios-simulator.app.zip
+          ls -lh releases/ios/coser-ios-simulator.app.zip
+
+      - name: Upload iOS Simulator artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coser-ios-simulator
+          path: releases/ios/coser-ios-simulator.app.zip
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Build Unsigned iOS Release app (no Apple signing credentials)
-        if: ${{ inputs.build_signed_ipa != true }}
         run: |
           flutter build ios --release --no-codesign
+          if [[ ! -d build/ios/iphoneos/Runner.app ]]; then
+            echo "ERROR: Unsigned Release Runner.app not found at build/ios/iphoneos/Runner.app" >&2
+            exit 1
+          fi
           mkdir -p releases/ios
-          rm -rf releases/ios/Runner.app
+          rm -rf releases/ios/Runner.app releases/ios/coser-release-unsigned.app.zip
           cp -R build/ios/iphoneos/Runner.app releases/ios/Runner.app
           (cd releases/ios && zip -r -y coser-release-unsigned.app.zip Runner.app)
+          unzip -tq releases/ios/coser-release-unsigned.app.zip
+          ls -lh releases/ios/coser-release-unsigned.app.zip
+
+      - name: Upload Unsigned iOS Release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coser-ios-release-unsigned
+          path: releases/ios/coser-release-unsigned.app.zip
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Import Apple Signing Certificate & Provisioning Profile
         if: ${{ inputs.build_signed_ipa == true }}
@@ -76,10 +111,11 @@ jobs:
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
           APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
-          if [[ -z "$APPLE_CERT_P12_BASE64" || -z "$APPLE_PROVISIONING_PROFILE_BASE64" ]]; then
-            echo "ERROR: Missing required signing secrets (APPLE_CERT_P12_BASE64, APPLE_PROVISIONING_PROFILE_BASE64)." >&2
+          if [[ -z "$APPLE_CERT_P12_BASE64" || -z "$APPLE_PROVISIONING_PROFILE_BASE64" || -z "$APPLE_TEAM_ID" ]]; then
+            echo "ERROR: Signed IPA requested, but required secrets are missing (APPLE_CERT_P12_BASE64, APPLE_PROVISIONING_PROFILE_BASE64, APPLE_TEAM_ID)." >&2
             exit 1
           fi
           KEYCHAIN_PATH="$RUNNER_TEMP/coser-signing.keychain-db"
@@ -97,20 +133,33 @@ jobs:
           PROFILE_PATH="$RUNNER_TEMP/coser.mobileprovision"
           echo "$APPLE_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
           PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")"
-          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
           PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")"
+          if [[ -z "$PROFILE_UUID" || -z "$PROFILE_NAME" ]]; then
+            echo "ERROR: Failed to parse UUID/Name from provisioning profile." >&2
+            exit 1
+          fi
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
           echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
 
-      - name: Build Signed iOS Release IPA
+      - name: Build Signed iOS Release IPA (for physical iPhone / Apple distribution)
         if: ${{ inputs.build_signed_ipa == true }}
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           EXPORT_METHOD: ${{ inputs.export_method || 'ad-hoc' }}
         run: |
-          if [[ -z "$APPLE_TEAM_ID" ]]; then
-            echo "ERROR: Missing APPLE_TEAM_ID secret." >&2
-            exit 1
+          if [[ "$EXPORT_METHOD" == "development" ]]; then
+            SIGN_IDENTITY="Apple Development"
+          else
+            SIGN_IDENTITY="Apple Distribution"
           fi
+          cp ios/Flutter/Release.xcconfig "$RUNNER_TEMP/Release.xcconfig.bak"
+          {
+            echo "CODE_SIGN_STYLE = Manual"
+            echo "CODE_SIGN_IDENTITY[sdk=iphoneos*] = ${SIGN_IDENTITY}"
+            echo "DEVELOPMENT_TEAM = ${APPLE_TEAM_ID}"
+            echo "PROVISIONING_PROFILE_SPECIFIER = ${PROFILE_NAME}"
+          } >> ios/Flutter/Release.xcconfig
+
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -130,6 +179,7 @@ jobs:
           </dict>
           </plist>
           EOF
+
           flutter build ipa --release --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
           IPA_FILE="$(find build/ios/ipa -maxdepth 1 -name '*.ipa' | head -n 1)"
           if [[ -z "$IPA_FILE" || ! -f "$IPA_FILE" ]]; then
@@ -138,20 +188,40 @@ jobs:
           fi
           mkdir -p releases/ios
           cp "$IPA_FILE" releases/ios/coser-release.ipa
+          unzip -tq releases/ios/coser-release.ipa
+          ls -lh releases/ios/coser-release.ipa
+
+      - name: Upload Signed iOS Release IPA artifact
+        if: ${{ inputs.build_signed_ipa == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coser-ios-release-signed-ipa
+          path: releases/ios/coser-release.ipa
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Clean temporary signing files
         if: ${{ always() && inputs.build_signed_ipa == true }}
         run: |
+          if [[ -f "$RUNNER_TEMP/Release.xcconfig.bak" ]]; then
+            mv "$RUNNER_TEMP/Release.xcconfig.bak" ios/Flutter/Release.xcconfig
+          fi
           rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/coser.mobileprovision" "$RUNNER_TEMP/ExportOptions.plist"
           security delete-keychain "$RUNNER_TEMP/coser-signing.keychain-db" 2>/dev/null || true
 
-      - name: Upload iOS release & simulator artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: coser-ios-release-artifacts
-          path: |
-            releases/ios/coser-release.ipa
-            releases/ios/coser-release-unsigned.app.zip
-            releases/ios/coser-ios-simulator.app.zip
-          if-no-files-found: error
-          retention-days: 30
+      - name: Write build artifact summary
+        if: ${{ success() }}
+        run: |
+          {
+            echo "## Coser iOS Build Summary"
+            echo ""
+            echo "| Artifact Name | File | Physical iPhone Installable? |"
+            echo "| --- | --- | --- |"
+            echo "| \`coser-ios-simulator\` | \`coser-ios-simulator.app.zip\` | No (macOS iOS Simulator only) |"
+            echo "| \`coser-ios-release-unsigned\` | \`coser-release-unsigned.app.zip\` | No (unsigned device bundle; requires Apple signing) |"
+            if [[ "${{ inputs.build_signed_ipa }}" == "true" ]]; then
+              echo "| \`coser-ios-release-signed-ipa\` | \`coser-release.ipa\` | **Yes** (signed for \`${{ inputs.export_method || 'ad-hoc' }}\`) |"
+            else
+              echo "| \`coser-ios-release-signed-ipa\` | *(not built)* | Run with \`build_signed_ipa=true\` + Apple signing secrets |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
