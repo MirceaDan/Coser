@@ -15,6 +15,38 @@ Coser is a cross-platform Flutter mobile application designed to help Romanian-s
 - **Emergency Phrase Library:** 11 clinical categories with reviewed translations (RO, EN, DE, ES, FR, IT, UK, HU, AR) and clearly badged automatic translation fallback for other languages.
 - **Privacy & Medical Safety First:** No audio recordings saved, no persisted conversation history, no debug transcript logging, no camera/contacts/location permissions, and a prominent **"Încheie conversația și șterge sesiunea"** action.
 
+## Screenshots
+
+### Launch & Country / Language Selection
+
+<table>
+  <tr>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-085551_One%20UI%20Home.jpg" alt="Coser Launch Screen" width="240" /><br /><sub><b>Launch Screen</b></sub></td>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-085605.jpg" alt="Interactive World Map and Country Search" width="240" /><br /><sub><b>Interactive World Map &amp; Search</b></sub></td>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-085628.jpg" alt="Country Directory List" width="240" /><br /><sub><b>Country Directory (257 Territories)</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-085638.jpg" alt="Bangladesh Official Language Selection" width="240" /><br /><sub><b>Single-Official-Language Selection (Bangladesh → Bengali)</b></sub></td>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-090001.jpg" alt="India Multilingual Official Languages" width="240" /><br /><sub><b>Multilingual Country Selection (India → Hindi / English)</b></sub></td>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-090058.jpg" alt="Bidirectional Conversation Screen English and Romanian" width="240" /><br /><sub><b>Bidirectional Conversation (EN ↔ RO)</b></sub></td>
+  </tr>
+</table>
+
+### Live Translation, Playback, Emergency Phrases & Safety
+
+<table>
+  <tr>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-085701.jpg" alt="Conversation Screen Romanian to Bengali" width="240" /><br /><sub><b>Conversation Ready &amp; Capability Notice (RO → BN)</b></sub></td>
+    <td align="center"><img src="app%20images/Screenshot_20261217-085848.jpg" alt="Doctor Live Voice Recording" width="240" /><br /><sub><b>Active Recording with Timer &amp; Stop Control</b></sub></td>
+    <td align="center"><img src="app%20images/Screenshot_20261217-085904.jpg" alt="Translated Bengali Text and Automatic Audio Playback" width="240" /><br /><sub><b>Translation &amp; Automatic Spoken Playback</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="app%20images/Screenshot_20261217-085917.jpg" alt="Emergency Phrase Library Romanian to Bengali" width="240" /><br /><sub><b>Emergency Phrase Library (RO → BN)</b></sub></td>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-090108.jpg" alt="Phone Positioning and Audio Routing Guide" width="240" /><br /><sub><b>Phone Positioning &amp; Audio Routing Guide</b></sub></td>
+    <td align="center"><img src="app%20images/SmartSelect_20261217-090125.jpg" alt="Medical Safety and Privacy Sheet" width="240" /><br /><sub><b>Medical Safety &amp; Privacy Sheet</b></sub></td>
+  </tr>
+</table>
+
 ## Quick Verification
 
 ```bash
