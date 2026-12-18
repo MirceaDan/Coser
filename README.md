@@ -58,8 +58,8 @@ flutter test
 Prebuilt release APK (verified `minSdkVersion=29` / Android 10+):
 `releases/android/coser-release.apk`
 
-iOS release artifacts directory (requires macOS + Xcode):
-`releases/ios/`
+iOS release & simulator builds (compiled via GitHub Actions `.github/workflows/ios-release.yml` on `macos-15` and downloaded as workflow artifacts — not auto-committed to Git):
+See [`releases/ios/README.md`](releases/ios/README.md) for artifact names (`coser-ios-simulator`, `coser-ios-unsigned-ipa`, and optional `coser-ios-release-signed-ipa`), download commands, and Apple signing requirements.
 
 ## Documentation
 
