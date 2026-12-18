@@ -97,6 +97,11 @@ class NativeWavAudioPlayer implements GenerativeAudioPlayer {
         'Redarea audio generată a eșuat (${e.code}). Textul tradus rămâne afișat.',
         code: TtsFailureCode.playbackFailed,
       );
+    } on MissingPluginException {
+      throw const TextToSpeechException(
+        'Canalul nativ de redare audio nu este disponibil pe această platformă. Textul tradus rămâne afișat.',
+        code: TtsFailureCode.playbackFailed,
+      );
     }
   }
 

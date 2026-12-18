@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:coser/models/conversation_turn.dart';
 import 'package:coser/services/country_language_service.dart';
@@ -9,6 +8,8 @@ import 'package:coser/services/generative_tts_service.dart';
 import 'package:coser/services/language_capability_service.dart';
 import 'package:coser/services/text_to_speech_service.dart';
 import 'package:coser/state/session_controller.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -350,6 +351,69 @@ void main() {
         await hybrid.speak(text: 'Де болить?', bcp47Locale: 'uk-UA');
         expect(hybrid.lastPlaybackSource, TtsEngineSource.onDevice);
         expect(localTts.spokenLog.last.locale, 'uk-UA');
+      },
+    );
+  });
+
+  group('iOS native TTS support channel parity', () {
+    test(
+      'NativeWavAudioPlayer converts MissingPluginException into TextToSpeechException for clean hybrid fallback',
+      () async {
+        const channel = MethodChannel('com.coser/test_missing_tts_support');
+        final player = NativeWavAudioPlayer(channel: channel);
+        await expectLater(
+          () => player.playWavBytes(_sampleWavBytes()),
+          throwsA(
+            isA<TextToSpeechException>().having(
+              (e) => e.code,
+              'code',
+              TtsFailureCode.playbackFailed,
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'DeviceTextToSpeechService enables native diagnoseLocale and settings intents on iOS',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        const channel = MethodChannel('com.coser/test_ios_tts_support');
+        final calledMethods = <String>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              calledMethods.add(call.method);
+              switch (call.method) {
+                case 'diagnoseLocale':
+                  return <String, dynamic>{
+                    'status': 'available',
+                    'resolvedLocale': 'ro-RO',
+                    'recommendedEngine': 'apple.avspeech',
+                    'defaultEngine': 'apple.avspeech',
+                    'installedEngines': <String>['apple.avspeech'],
+                    'hasOfflineVoice': true,
+                    'canInstallData': true,
+                  };
+                case 'openInstallTtsData':
+                case 'openTtsSettings':
+                  return true;
+                default:
+                  return null;
+              }
+            });
+        addTearDown(() {
+          debugDefaultTargetPlatformOverride = null;
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null);
+        });
+
+        final service = DeviceTextToSpeechService(supportChannel: channel);
+        expect(await service.openInstallVoiceData(), isTrue);
+        expect(await service.openTtsSettings(), isTrue);
+        expect(
+          calledMethods,
+          containsAllInOrder(<String>['openInstallTtsData', 'openTtsSettings']),
+        );
       },
     );
   });

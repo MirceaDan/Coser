@@ -109,10 +109,21 @@ class DeviceTextToSpeechService implements TextToSpeechService {
   bool get _isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  bool get _supportsNativeTtsChannel => _isAndroid || _isIos;
+
   Future<void> _ensureInitialized() async {
     if (_initialized) return;
     try {
       await _tts.awaitSpeakCompletion(false);
+      if (_isIos) {
+        try {
+          await _tts.setSharedInstance(true);
+        } catch (_) {
+          // Non-fatal in unit tests or unsupported hosts.
+        }
+      }
       await _applySpeechDefaults();
 
       _tts.setStartHandler(() {
@@ -274,10 +285,10 @@ class DeviceTextToSpeechService implements TextToSpeechService {
     }
   }
 
-  Future<TtsVoiceAvailability?> _diagnoseAndroidLocale(
+  Future<TtsVoiceAvailability?> _diagnoseNativeLocale(
     String bcp47Locale,
   ) async {
-    if (!_isAndroid) return null;
+    if (!_supportsNativeTtsChannel) return null;
     try {
       final raw = await _supportChannel.invokeMapMethod<String, dynamic>(
         'diagnoseLocale',
@@ -342,7 +353,7 @@ class DeviceTextToSpeechService implements TextToSpeechService {
       }
     }
 
-    final nativeDiag = await _diagnoseAndroidLocale(normalized);
+    final nativeDiag = await _diagnoseNativeLocale(normalized);
     if (nativeDiag != null) {
       return nativeDiag;
     }
@@ -350,7 +361,7 @@ class DeviceTextToSpeechService implements TextToSpeechService {
     return TtsVoiceAvailability(
       status: TtsAvailabilityStatus.missingVoiceData,
       requestedLocale: normalized,
-      canInstallVoiceData: _isAndroid,
+      canInstallVoiceData: _supportsNativeTtsChannel,
     );
   }
 
@@ -413,7 +424,7 @@ class DeviceTextToSpeechService implements TextToSpeechService {
     );
 
     if (selectedLocale == null) {
-      final diag = await _diagnoseAndroidLocale(normalized);
+      final diag = await _diagnoseNativeLocale(normalized);
       developer.log(
         'TTS lookup miss on active engine ($_activeEngine) for $normalized: '
         'diagStatus=${diag?.status}, recEngine=${diag?.recommendedEngine}, '
@@ -458,7 +469,8 @@ class DeviceTextToSpeechService implements TextToSpeechService {
             'Motorul de sinteză vocală (TTS) nu este disponibil pe dispozitiv. Textul tradus rămâne afișat.',
             code: TtsFailureCode.initializationFailed,
             requestedLocale: normalized,
-            canInstallVoiceData: diag?.canInstallVoiceData ?? _isAndroid,
+            canInstallVoiceData:
+                diag?.canInstallVoiceData ?? _supportsNativeTtsChannel,
           );
         }
         if (diag?.status == TtsAvailabilityStatus.unsupportedLocale) {
@@ -466,15 +478,20 @@ class DeviceTextToSpeechService implements TextToSpeechService {
             'Motorul TTS instalat nu suportă limba $normalized. Textul tradus rămâne afișat pe ecran.',
             code: TtsFailureCode.unsupportedLocale,
             requestedLocale: normalized,
-            canInstallVoiceData: diag?.canInstallVoiceData ?? _isAndroid,
+            canInstallVoiceData:
+                diag?.canInstallVoiceData ?? _supportsNativeTtsChannel,
             recommendedEngine: diag?.recommendedEngine,
           );
         }
+        final missingVoiceMsg = _isIos
+            ? 'Nu există voce TTS instalată pentru limba $normalized. Deschideți Setări → Accesibilitate → Conținut rostit → Voci pentru a descărca pachetul vocal.'
+            : 'Nu există voce TTS instalată pentru limba $normalized. Apăsați „Instalează voce” pentru a descărca pachetul vocal.';
         throw TextToSpeechException(
-          'Nu există voce TTS instalată pentru limba $normalized. Apăsați „Instalează voce” pentru a descărca pachetul vocal.',
+          missingVoiceMsg,
           code: TtsFailureCode.missingVoiceData,
           requestedLocale: normalized,
-          canInstallVoiceData: diag?.canInstallVoiceData ?? _isAndroid,
+          canInstallVoiceData:
+              diag?.canInstallVoiceData ?? _supportsNativeTtsChannel,
           recommendedEngine: diag?.recommendedEngine,
         );
       }
@@ -492,7 +509,7 @@ class DeviceTextToSpeechService implements TextToSpeechService {
         'Nu există voce TTS instalată pentru limba $normalized. Textul tradus rămâne afișat pe ecran.',
         code: TtsFailureCode.missingVoiceData,
         requestedLocale: normalized,
-        canInstallVoiceData: _isAndroid,
+        canInstallVoiceData: _supportsNativeTtsChannel,
         recommendedEngine: _activeEngine,
       );
     }
@@ -553,7 +570,7 @@ class DeviceTextToSpeechService implements TextToSpeechService {
 
   @override
   Future<bool> openInstallVoiceData({String? enginePackage}) async {
-    if (!_isAndroid) return false;
+    if (!_supportsNativeTtsChannel) return false;
     try {
       final opened = await _supportChannel.invokeMethod<bool>(
         'openInstallTtsData',
@@ -567,7 +584,7 @@ class DeviceTextToSpeechService implements TextToSpeechService {
 
   @override
   Future<bool> openTtsSettings() async {
-    if (!_isAndroid) return false;
+    if (!_supportsNativeTtsChannel) return false;
     try {
       final opened = await _supportChannel.invokeMethod<bool>(
         'openTtsSettings',

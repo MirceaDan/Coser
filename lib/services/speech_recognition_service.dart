@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
@@ -74,22 +75,43 @@ class DeviceSpeechRecognitionService implements SpeechRecognitionService {
     return parts.join(' ').trim();
   }
 
+  bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   Future<void> _ensurePermission() async {
-    var status = await Permission.microphone.status;
-    if (!status.isGranted) {
-      status = await Permission.microphone.request();
+    var micStatus = await Permission.microphone.status;
+    if (!micStatus.isGranted) {
+      micStatus = await Permission.microphone.request();
     }
-    if (status.isPermanentlyDenied) {
+    if (micStatus.isPermanentlyDenied || micStatus.isRestricted) {
       throw const SpeechRecognitionException(
         SpeechFailureCode.permissionPermanentlyDenied,
         'Accesul la microfon a fost refuzat permanent. Activați-l din Setările telefonului.',
       );
     }
-    if (!status.isGranted) {
+    if (!micStatus.isGranted) {
       throw const SpeechRecognitionException(
         SpeechFailureCode.permissionDenied,
         'Coser are nevoie de acces la microfon pentru a recunoaște și traduce vocea.',
       );
+    }
+
+    if (_isIos) {
+      var speechStatus = await Permission.speech.status;
+      if (!speechStatus.isGranted) {
+        speechStatus = await Permission.speech.request();
+      }
+      if (speechStatus.isPermanentlyDenied || speechStatus.isRestricted) {
+        throw const SpeechRecognitionException(
+          SpeechFailureCode.permissionPermanentlyDenied,
+          'Recunoașterea vocală (Speech Recognition) a fost refuzată. Activați-o din Setările iPhone.',
+        );
+      }
+      if (!speechStatus.isGranted) {
+        throw const SpeechRecognitionException(
+          SpeechFailureCode.permissionDenied,
+          'Coser are nevoie de permisiunea de recunoaștere vocală pentru a transcrie și traduce vocea.',
+        );
+      }
     }
   }
 
@@ -110,6 +132,10 @@ class DeviceSpeechRecognitionService implements SpeechRecognitionService {
     try {
       final perm = await Permission.microphone.status;
       if (!perm.isGranted) return <String>{};
+      if (_isIos) {
+        final speechPerm = await Permission.speech.status;
+        if (!speechPerm.isGranted) return <String>{};
+      }
       final available = await _ensureSpeechInitialized();
       if (!available) return <String>{};
       final locales = await _speech.locales();
@@ -224,7 +250,9 @@ class DeviceSpeechRecognitionService implements SpeechRecognitionService {
     if (_activeCompleter == null || _activeCompleter!.isCompleted) return;
     if (_userCancelled) return;
 
-    if (statusStr == 'done' || statusStr == 'notListening') {
+    if (statusStr == 'done' ||
+        statusStr == 'doneNoResult' ||
+        statusStr == 'notListening') {
       _commitCurrentSegment();
       if (_userStopped) {
         _finalizeActiveRecognition();
@@ -244,6 +272,9 @@ class DeviceSpeechRecognitionService implements SpeechRecognitionService {
     final isRecoverablePauseOrSilence =
         lower.contains('no_match') ||
         lower.contains('speech_timeout') ||
+        lower.contains('error_retry') ||
+        lower.contains('already_active') ||
+        lower.contains('connection_interrupted') ||
         lower.contains('client') ||
         lower.contains('busy') ||
         lower.contains('recognizer_busy');
@@ -260,9 +291,14 @@ class DeviceSpeechRecognitionService implements SpeechRecognitionService {
       return;
     }
 
+    final isPermissionError =
+        lower.contains('permission') ||
+        lower.contains('not_authorized') ||
+        lower.contains('recognizer_disabled');
+
     _completeWithError(
       SpeechRecognitionException(
-        lower.contains('permission')
+        isPermissionError
             ? SpeechFailureCode.permissionDenied
             : SpeechFailureCode.engineError,
         'Recunoașterea vocală a întâmpinat o eroare ($errorMsg).',
