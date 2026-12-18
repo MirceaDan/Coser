@@ -83,25 +83,29 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Build Unsigned iOS Release app (no Apple signing credentials)
+      - name: Build Unsigned iOS Release IPA (no Apple signing credentials)
         run: |
           flutter build ios --release --no-codesign
           if [[ ! -d build/ios/iphoneos/Runner.app ]]; then
             echo "ERROR: Unsigned Release Runner.app not found at build/ios/iphoneos/Runner.app" >&2
             exit 1
           fi
-          mkdir -p releases/ios
-          rm -rf releases/ios/Runner.app releases/ios/coser-release-unsigned.app.zip
-          cp -R build/ios/iphoneos/Runner.app releases/ios/Runner.app
-          (cd releases/ios && zip -r -y coser-release-unsigned.app.zip Runner.app)
-          unzip -tq releases/ios/coser-release-unsigned.app.zip
-          ls -lh releases/ios/coser-release-unsigned.app.zip
+          rm -rf build/Payload releases/ios/coser-release-unsigned.ipa
+          mkdir -p build/Payload releases/ios
+          cp -R build/ios/iphoneos/Runner.app build/Payload/Runner.app
+          (cd build && zip -r -y ../releases/ios/coser-release-unsigned.ipa Payload)
+          unzip -tq releases/ios/coser-release-unsigned.ipa
+          if ! unzip -Z1 releases/ios/coser-release-unsigned.ipa | grep -Fxq "Payload/Runner.app/Info.plist"; then
+            echo "ERROR: Packaged IPA is missing Payload/Runner.app/Info.plist" >&2
+            exit 1
+          fi
+          ls -lh releases/ios/coser-release-unsigned.ipa
 
-      - name: Upload Unsigned iOS Release artifact
+      - name: Upload Unsigned iOS Release IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: coser-ios-release-unsigned
-          path: releases/ios/coser-release-unsigned.app.zip
+          name: coser-ios-unsigned-ipa
+          path: releases/ios/coser-release-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
 
@@ -215,13 +219,15 @@ jobs:
           {
             echo "## Coser iOS Build Summary"
             echo ""
-            echo "| Artifact Name | File | Physical iPhone Installable? |"
-            echo "| --- | --- | --- |"
-            echo "| \`coser-ios-simulator\` | \`coser-ios-simulator.app.zip\` | No (macOS iOS Simulator only) |"
-            echo "| \`coser-ios-release-unsigned\` | \`coser-release-unsigned.app.zip\` | No (unsigned device bundle; requires Apple signing) |"
+            echo "| Artifact Name | File | Archive Path | Physical iPhone Installable? |"
+            echo "| --- | --- | --- | --- |"
+            echo "| \`coser-ios-simulator\` | \`coser-ios-simulator.app.zip\` | \`releases/ios/coser-ios-simulator.app.zip\` | No (macOS iOS Simulator only) |"
+            echo "| \`coser-ios-unsigned-ipa\` | \`coser-release-unsigned.ipa\` | \`releases/ios/coser-release-unsigned.ipa\` | No (unsigned IPA with \`Payload/Runner.app\`; requires re-signing or sideloading tool) |"
             if [[ "${{ inputs.build_signed_ipa }}" == "true" ]]; then
-              echo "| \`coser-ios-release-signed-ipa\` | \`coser-release.ipa\` | **Yes** (signed for \`${{ inputs.export_method || 'ad-hoc' }}\`) |"
+              echo "| \`coser-ios-release-signed-ipa\` | \`coser-release.ipa\` | \`releases/ios/coser-release.ipa\` | **Yes** (signed for \`${{ inputs.export_method || 'ad-hoc' }}\`) |"
             else
-              echo "| \`coser-ios-release-signed-ipa\` | *(not built)* | Run with \`build_signed_ipa=true\` + Apple signing secrets |"
+              echo "| \`coser-ios-release-signed-ipa\` | *(not built)* | *(not built)* | Run with \`build_signed_ipa=true\` + Apple signing secrets |"
             fi
+            echo ""
+            echo "> Download artifacts from this workflow run's **Artifacts** section or via \`gh run download\`. Artifacts are not committed to Git."
           } >> "$GITHUB_STEP_SUMMARY"
